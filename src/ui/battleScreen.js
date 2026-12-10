@@ -96,7 +96,7 @@ export function startBattle(root, app, params = {}) {
           tryCast(i);
         },
       },
-      h('span', { class: 'skill-glyph' }, def.name.split(' ').map((w) => w[0]).join('')),
+      h('span', { class: 'skill-glyph' }, def.glyph),
       ring,
       h('span', { class: 'card-key' }, 'QWE'[i]),
     );

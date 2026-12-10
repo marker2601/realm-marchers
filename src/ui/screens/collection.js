@@ -181,7 +181,7 @@ export function renderSkills(el, app) {
       return h(
         'div',
         { class: `skill-row${equipped ? ' equipped' : ''}`, style: { '--c': def.color } },
-        h('div', { class: 'skill-badge' }, def.name.split(' ').map((w) => w[0]).join('')),
+        h('div', { class: 'skill-badge' }, def.glyph),
         h('div', { class: 'skill-text' }, h('strong', null, `${def.name} · Lv ${own.lv}`), h('span', null, info.text), max ? h('span', { class: 'muted' }, 'Max level') : h('div', { class: 'tcg-copies' }, progressBar(own.copies / need), `${own.copies}/${need}`)),
         h(
           'button',

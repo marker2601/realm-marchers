@@ -24,6 +24,17 @@ export function alpha(c, a) {
   return `rgba(${r},${g},${b},${a})`;
 }
 
+// Cel-shading tones for a fill colour: s = shadow side, l = highlight. Cached, so drawing stays cheap.
+const toneCache = new Map();
+export function tone(c) {
+  let t = toneCache.get(c);
+  if (!t) {
+    t = { s: mix(c, '#2a1838', 0.3), l: mix(c, '#ffffff', 0.4) };
+    toneCache.set(c, t);
+  }
+  return t;
+}
+
 const cache = new Map();
 
 // Palette variants: enemies are shadow-tinted, hit flashes are whitened.
@@ -32,13 +43,14 @@ export function paletteFor(def, flash = false) {
   let p = cache.get(key);
   if (p) return p;
   const base = def.palette;
-  p = { ...base, eye: '#ffffff', pupil: '#1b1b24' };
+  p = { ...base, enemy: false, eye: '#ffffff', pupil: '#1d1720', slit: '#ffd84d' };
   if (def.shadow) {
-    for (const k of ['main', 'second', 'accent', 'skin']) p[k] = mix(base[k], '#2a1436', 0.55);
-    p.dark = mix(base.dark, '#100818', 0.5);
-    p.glow = '#ff5a6a';
-    p.eye = '#ff4d5e';
-    p.pupil = '#ffd6da';
+    for (const k of ['main', 'second', 'accent', 'skin']) p[k] = mix(base[k], '#3a1d4e', 0.5);
+    p.dark = mix(base.dark, '#140a1e', 0.5);
+    p.glow = '#ff6a7a';
+    p.enemy = true;
+    p.eye = '#ff3a52';
+    p.slit = '#ff3a52';
   }
   if (flash) for (const k of ['main', 'second', 'accent', 'skin', 'dark']) p[k] = mix(p[k], '#ffffff', 0.65);
   cache.set(key, p);

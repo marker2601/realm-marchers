@@ -1,5 +1,5 @@
 // Offline support: network first (so updates arrive immediately), cached copy when offline.
-const CACHE = 'realm-marchers-v1';
+const CACHE = 'realm-marchers-v2';
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();
@@ -15,8 +15,9 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  // Revalidate with the server every time (cache: 'no-cache'), so an update never mixes old and new modules.
   e.respondWith(
-    fetch(req)
+    fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
       .then((res) => {
         if (res.ok) {
           const copy = res.clone();

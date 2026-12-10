@@ -1,4 +1,4 @@
-﻿// Every tunable number in the game lives here. Change values, not logic.
+// Every tunable number in the game lives here. Change values, not logic.
 export const BALANCE = {
   world: {
     playerKeepX: 0,
@@ -20,13 +20,14 @@ export const BALANCE = {
   },
 
   realmPower: 5, // unit and keep stats x5 per realm (both sides): number inflation
-  realmEnemy: 1.06, // enemies get a little tougher each realm within a cycle
-  enemyBase: 0.82, // enemy units are slightly weaker than yours at equal level
+  realmEnemy: 1.04, // enemies get a little tougher each realm within a cycle
+  enemyBase: 0.95, // enemy units are nearly as strong as yours at equal level (Challenging: ~1 loss in 3)
   levelStat: 1.1, // each unit level: hp and damage x1.10
-  stageStat: 1.08, // each stage: enemy hp and damage x1.08
+  stageStat: 1.1, // each stage: enemy hp and damage x1.10 (upgrades needed from about stage 3)
   cycleEnemy: 1.18, // each cycle: enemy x1.18
   cyclePlayer: 1.12, // each cycle: your permanent bonus x1.12
 
+  // Your keep: health only from Keep Walls levels (kept through Portals). Never scales by realm or cycle.
   keep: { playerHp: 450, playerPerLevel: 1.15, enemyHp: 520 },
 
   merge: {

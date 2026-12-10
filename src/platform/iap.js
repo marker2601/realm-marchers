@@ -3,10 +3,14 @@
 // iOS build: set globalThis.RealmStore = { purchase(productId) => Promise<boolean> } from native code
 // (StoreKit via a Capacitor purchase plugin) and the game uses it with no other changes. See docs/IOS.md.
 import { h, modal } from '../ui/ui.js';
+import { isNativeApp } from './native.js';
 
 export function isDemoStore() {
   return !(globalThis.RealmStore && typeof globalThis.RealmStore.purchase === 'function');
 }
+
+// The App Store build hides purchases until StoreKit is wired in (Apple rejects demo purchase flows).
+export const storeAvailable = () => !isDemoStore() || !isNativeApp();
 
 export async function purchase(productId, label, price) {
   if (!isDemoStore()) {

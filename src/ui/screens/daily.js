@@ -8,8 +8,8 @@ import { taskLabel, claimTask, claimChest } from '../../core/daily.js';
 import { drawPortrait } from '../../render/draw.js';
 import { h, icon, toast, progressBar, portraitCanvas } from '../ui.js';
 import { sfx, unlockAudio } from '../../platform/sfx.js';
-import { showRewarded } from '../../platform/ads.js';
-import { purchase, isDemoStore } from '../../platform/iap.js';
+import { showRewarded, adsAvailable } from '../../platform/ads.js';
+import { purchase, isDemoStore, storeAvailable } from '../../platform/iap.js';
 
 export function renderDungeon(el, app) {
   const s = app.state;
@@ -139,7 +139,8 @@ export function renderTasks(el, app) {
 
 export function renderShop(el, app) {
   const s = app.state;
-  const demo = isDemoStore();
+  const demo = isDemoStore() && storeAvailable();
+  const store = storeAvailable();
   const free = h(
     'div',
     { class: 'shop-item free' },
@@ -231,11 +232,11 @@ export function renderShop(el, app) {
       h(
         'div',
         { class: 'shop-grid' },
-        free,
+        adsAvailable() ? free : null,
         goldItem('goldSmall', `About ${B.shop.goldSmall.battles} wins of gold`),
         goldItem('goldBig', `About ${B.shop.goldBig.battles} wins of gold`),
-        B.shop.crystalPacks.map((p) => paid(p.id, `${fmt(p.crystals)} crystals`, 'Crystal pack', p.price, 'crystal', false)),
-        paid(B.shop.goldCharm.id, 'Gold Charm', `x${B.shop.goldCharm.mult} gold from every battle, forever`, B.shop.goldCharm.price, 'star', s.shop.goldCharm),
+        store ? B.shop.crystalPacks.map((p) => paid(p.id, `${fmt(p.crystals)} crystals`, 'Crystal pack', p.price, 'crystal', false)) : null,
+        store ? paid(B.shop.goldCharm.id, 'Gold Charm', `x${B.shop.goldCharm.mult} gold from every battle, forever`, B.shop.goldCharm.price, 'star', s.shop.goldCharm) : null,
       ),
     ),
   );

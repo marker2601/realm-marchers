@@ -41,6 +41,7 @@ export function createBattle(o) {
       merge: !!o.enemy.merge,
     },
     hasEnemyKeep: o.enemy.keepHp > 0,
+    keepScale: o.keepScale ?? 1, // unit damage -> keep damage (keeps ignore realm number inflation)
     goldMult: o.gold.mult,
     keepGoldTotal: o.gold.keepTotal,
     winBonus: o.gold.winBonus,
@@ -298,6 +299,7 @@ function killUnit(b, t) {
 }
 
 function damageKeep(b, owner, amount) {
+  amount *= b.keepScale;
   if (owner === 0) {
     if (b.buffs.dome > 0) amount *= 1 - b.buffs.domePct;
     b.player.keepHp = Math.max(0, b.player.keepHp - amount);

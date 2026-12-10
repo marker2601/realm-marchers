@@ -12,7 +12,7 @@ import { fmt } from '../core/format.js';
 import { h, icon, modal, toast } from './ui.js';
 import { sfx } from '../platform/sfx.js';
 import { haptic } from '../platform/haptics.js';
-import { showRewarded } from '../platform/ads.js';
+import { showRewarded, adsAvailable } from '../platform/ads.js';
 
 export function startBattle(root, app, params = {}) {
   const st = app.state;
@@ -116,7 +116,7 @@ export function startBattle(root, app, params = {}) {
     { class: 'hud-bottom' },
     manaBox,
     h('div', { class: 'unit-cards' }, unitBtns.map((u) => u.btn)),
-    h('div', { class: 'hud-side' }, mergeBtn, bonusBtn),
+    h('div', { class: 'hud-side' }, mergeBtn, adsAvailable() ? bonusBtn : null),
     skillBtns.length ? h('div', { class: 'skills' }, skillBtns.map((s) => s.btn)) : null,
   );
 
@@ -350,14 +350,14 @@ export function startBattle(root, app, params = {}) {
     const buttons = [
       {
         label: 'Continue',
-        kind: win && !isDungeon ? 'ghost' : 'primary',
+        kind: win && !isDungeon && adsAvailable() ? 'ghost' : 'primary',
         onClick: () => {
           claim(1);
           app.go(isDungeon ? 'dungeon' : 'home');
         },
       },
     ];
-    if (!isDungeon && sum.gold > 0) {
+    if (!isDungeon && sum.gold > 0 && adsAvailable()) {
       buttons.push({
         label: `Collect x${B.battleBonus.collectMult}`,
         kind: 'primary',

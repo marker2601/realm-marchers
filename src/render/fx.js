@@ -1,13 +1,13 @@
 // Particles, floating text, rings and streaks driven by battle events. Positions are in world units.
 import { fmt } from '../core/format.js';
 import { paletteFor } from './color.js';
-import { DRAW_SCALE } from './draw.js';
+import { DRAW_SCALE, OUTLINE, drawStar } from './draw.js';
 
 const TAU = Math.PI * 2;
 const MAX_PARTS = 500;
 
 export function createFx() {
-  return { parts: [], texts: [], rings: [], streaks: [], flash: null, shake: 0 };
+  return { parts: [], texts: [], rings: [], streaks: [], pows: [], flash: null, shake: 0 };
 }
 
 function burst(fx, x, lane, h, n, colors, speed = 120, size = 4, life = 0.6, grav = 300) {
@@ -38,6 +38,7 @@ export function fxHandle(fx, e) {
   switch (e.type) {
     case 'hit':
       burst(fx, e.x, e.lane, 22, 2, e.side === 0 ? ['#ffffff', '#ffd6a0'] : ['#ffffff', '#ffb0b0'], 90, 2.5, 0.3);
+      if (fx.pows.length < 24) fx.pows.push({ x: e.x + (e.side === 0 ? 6 : -6), lane: e.lane, h: 18 + Math.random() * 16, life: 0.16, max: 0.16, rot: Math.random() * 6 });
       break;
     case 'death': {
       const p = paletteFor(e.def);
@@ -116,6 +117,8 @@ export function fxUpdate(fx, dt) {
   fx.rings = fx.rings.filter((r) => r.life > 0);
   for (const s of fx.streaks) s.life -= dt;
   fx.streaks = fx.streaks.filter((s) => s.life > 0);
+  for (const p of fx.pows) p.life -= dt;
+  fx.pows = fx.pows.filter((p) => p.life > 0);
   if (fx.flash) {
     fx.flash.life -= dt;
     if (fx.flash.life <= 0) fx.flash = null;
@@ -153,18 +156,32 @@ export function fxDraw(ctx, fx, view) {
   for (const r of fx.rings) {
     ctx.save();
     ctx.globalAlpha = r.life / r.max;
-    ctx.strokeStyle = r.color;
-    ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.ellipse(view.x(r.x), view.y(r.lane) - r.h * s * DRAW_SCALE, r.r * s * DRAW_SCALE, r.r * s * DRAW_SCALE * 0.7, 0, 0, TAU);
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 7;
     ctx.stroke();
+    ctx.strokeStyle = r.color;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    ctx.restore();
+  }
+  for (const p of fx.pows) {
+    const k = 1 - p.life / p.max;
+    ctx.save();
+    ctx.globalAlpha = 1 - k * 0.6;
+    ctx.translate(view.x(p.x), view.y(p.lane) - p.h * s * DRAW_SCALE);
+    ctx.rotate(p.rot);
+    drawStar(ctx, 0, 0, Math.max(5, 9 * s) * (0.6 + k * 0.7), '#fff3a0');
     ctx.restore();
   }
   for (const p of fx.parts) {
     ctx.globalAlpha = Math.max(0, p.life / p.max);
     ctx.fillStyle = p.color;
-    const sz = Math.max(1, p.size * s * 1.2);
-    ctx.fillRect(view.x(p.x) - sz / 2, view.y(p.lane) - p.h * s - sz / 2, sz, sz);
+    const sz = Math.max(1.2, p.size * s * 0.75);
+    ctx.beginPath();
+    ctx.arc(view.x(p.x), view.y(p.lane) - p.h * s, sz, 0, TAU);
+    ctx.fill();
   }
   ctx.globalAlpha = 1;
   ctx.textAlign = 'center';
@@ -172,11 +189,12 @@ export function fxDraw(ctx, fx, view) {
   for (const t of fx.texts) {
     const k = t.life / t.max;
     ctx.globalAlpha = Math.min(1, k * 2);
-    ctx.font = `800 ${Math.round(t.size * Math.max(0.8, Math.min(1.3, s * 1.6)))}px system-ui, sans-serif`;
+    const pop = k > 0.85 ? 1 + (k - 0.85) * 2.5 : 1;
+    ctx.font = `900 ${Math.round(t.size * pop * Math.max(0.9, Math.min(1.45, s * 1.8)))}px system-ui, sans-serif`;
     const x = view.x(t.x);
     const y = view.y(t.lane) - t.h * s;
-    ctx.strokeStyle = 'rgba(0,0,0,0.65)';
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 4.5;
     ctx.strokeText(t.str, x, y);
     ctx.fillStyle = t.color;
     ctx.fillText(t.str, x, y);

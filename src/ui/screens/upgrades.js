@@ -51,7 +51,7 @@ export function renderUpgrades(el, app) {
   });
 
   const manaPrice = manaUpgradeCost(s.realm, s.up.manaLv);
-  const keepPrice = keepUpgradeCost(s.realm, s.up.keepLv);
+  const keepPrice = keepUpgradeCost(s.realm, s.keepLv);
   const mana = h(
     'div',
     { class: 'up-card' },
@@ -71,8 +71,8 @@ export function renderUpgrades(el, app) {
     h(
       'div',
       { class: 'up-body' },
-      h('div', { class: 'up-title' }, h('strong', null, 'Keep Walls'), h('span', { class: 'tag' }, `Lv ${s.up.keepLv}`)),
-      h('div', { class: 'up-stats' }, `${fmt(playerKeepHp(s))} keep health`),
+      h('div', { class: 'up-title' }, h('strong', null, 'Keep Walls'), h('span', { class: 'tag' }, `Lv ${s.keepLv}`)),
+      h('div', { class: 'up-stats' }, `${fmt(playerKeepHp(s))} keep health · kept through Portals`),
       h('button', { class: `btn buy${s.gold >= keepPrice ? '' : ' poor'}`, onClick: act(buyKeep) }, 'Upgrade', h('span', { class: 'cost' }, icon('gold'), fmt(keepPrice))),
     ),
   );
@@ -89,7 +89,7 @@ export function renderUpgrades(el, app) {
       { class: 'up-body' },
       h('div', { class: 'up-title' }, h('strong', null, `Portal to ${nextName}`)),
       h('div', { class: 'up-stats' }, `New units, bigger numbers. Rewards: ${rw.scrolls} scrolls, ${rw.crystals} crystals.`),
-      h('div', { class: 'warn' }, 'Gold, upgrades and stage reset. Cards and skills stay.'),
+      h('div', { class: 'warn' }, 'Gold, unit levels, Mana Well and stage reset. Keep Walls, cards and skills stay.'),
       h(
         'button',
         {
@@ -132,8 +132,8 @@ function confirmPortal(app, nextName, rw) {
       'div',
       null,
       h('p', null, `You will travel to ${nextName}.`),
-      h('p', { class: 'warn' }, 'Your gold, unit levels, Mana Well, Keep Walls and stage reset to the start.'),
-      h('p', null, `You receive ${rw.scrolls} scrolls and ${rw.crystals} crystals. Cards and skills are kept.`),
+      h('p', { class: 'warn' }, 'Your gold, unit levels, Mana Well and stage reset to the start.'),
+      h('p', null, `You receive ${rw.scrolls} scrolls and ${rw.crystals} crystals. Keep Walls, cards and skills are kept.`),
     ),
     buttons: [
       { label: 'Not yet', kind: 'ghost' },

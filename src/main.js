@@ -12,7 +12,7 @@ import { renderCards, renderSkills, showOdds } from './ui/screens/collection.js'
 import { renderDungeon, renderTasks, renderShop } from './ui/screens/daily.js';
 import { h, modal, toast, closeAllModals } from './ui/ui.js';
 import { setSound, unlockAudio, sfx } from './platform/sfx.js';
-import { isDemoStore } from './platform/iap.js';
+import { isDemoStore, storeAvailable } from './platform/iap.js';
 
 const SCREENS = {
   home: renderHome,
@@ -89,7 +89,7 @@ function openSettings() {
         'p',
         { class: 'muted small' },
         'Realm Marchers (working title). All characters, art and sound are generated in code for this game. ',
-        isDemoStore() ? 'Demo build: purchases and ads are placeholders and nothing is charged.' : '',
+        isDemoStore() && storeAvailable() ? 'Demo build: purchases and ads are placeholders and nothing is charged.' : '',
       ),
     ),
     buttons: [{ label: 'Done', kind: 'primary' }],

@@ -1,231 +1,239 @@
-// Procedural characters: every unit is drawn from its `look` (body, head, weapon) and realm palette.
-// Local space: feet at (0,0), up is -y, the unit faces +x. Units are mirrored for the enemy side.
-import { paletteFor, darken, lighten, alpha } from './color.js';
+// Procedural characters in a clean cartoon style: bold outlines, two-tone (cel) shading, big eyes.
+// Every unit is built from its `look` (body, head, weapon, flags) and its realm palette.
+// Space: feet at (0,0), up is -y, the unit faces +x. Enemies are mirrored.
+import { paletteFor, tone, mix, alpha } from './color.js';
 
-export const DRAW_SCALE = 1.3; // visual size relative to the simulation radius
+export const DRAW_SCALE = 1.95; // visual size relative to the simulation radius
+export const OUTLINE = '#2b1b17';
 const TAU = Math.PI * 2;
 
-function ellipse(ctx, x, y, rx, ry, fill, rot = 0) {
-  ctx.beginPath();
-  ctx.ellipse(x, y, Math.max(0.1, rx), Math.max(0.1, ry), rot, 0, TAU);
-  ctx.fillStyle = fill;
-  ctx.fill();
-}
+// Each body is drawn in its own design space; BODY_SCALE maps it to unit radii.
+const BODY_SCALE = { round: 1.55, tall: 2.0, block: 1.32, bird: 1.32, serpent: 1.25, beetle: 1.45, bat: 1.4 };
+const TOP = { round: 1.55, tall: 1.6, block: 2.1, bird: 2.05, serpent: 1.95, beetle: 1.15, bat: 2.25 };
 
-function circle(ctx, x, y, r, fill) {
-  ellipse(ctx, x, y, r, r, fill);
-}
+let C = null; // the context being drawn into
+let LW = 0.06; // outline width in design units
 
-function rrect(ctx, x, y, w, h, r, fill) {
-  ctx.beginPath();
-  if (ctx.roundRect) ctx.roundRect(x, y, w, h, r);
-  else ctx.rect(x, y, w, h);
-  ctx.fillStyle = fill;
-  ctx.fill();
-}
+// ---------- primitives ----------
+const E = (x, y, rx, ry, r = 0) => () => C.ellipse(x, y, Math.max(0.001, rx), Math.max(0.001, ry), r, 0, TAU);
+const RR = (x, y, w, h, r) => () => {
+  if (C.roundRect) C.roundRect(x, y, w, h, r);
+  else C.rect(x, y, w, h);
+};
+const POLY = (pts) => () => {
+  C.moveTo(pts[0], pts[1]);
+  for (let i = 2; i < pts.length; i += 2) C.lineTo(pts[i], pts[i + 1]);
+  C.closePath();
+};
 
-function line(ctx, x1, y1, x2, y2, color, width) {
-  ctx.beginPath();
-  ctx.moveTo(x1, y1);
-  ctx.lineTo(x2, y2);
-  ctx.strokeStyle = color;
-  ctx.lineWidth = width;
-  ctx.lineCap = 'round';
-  ctx.stroke();
-}
-
-function star(ctx, x, y, r, fill, points = 5) {
-  ctx.beginPath();
-  for (let i = 0; i < points * 2; i++) {
-    const rad = i % 2 ? r * 0.45 : r;
-    const a = -Math.PI / 2 + (i * Math.PI) / points;
-    ctx.lineTo(x + Math.cos(a) * rad, y + Math.sin(a) * rad);
+// Fill a shape, optionally shade/highlight inside it (clipped), then outline it.
+function part(path, fill, shade, light, lw = LW) {
+  C.beginPath();
+  path();
+  C.fillStyle = fill;
+  C.fill();
+  if (shade || light) {
+    C.save();
+    C.clip();
+    const t = tone(fill);
+    if (shade) {
+      C.beginPath();
+      shade();
+      C.fillStyle = t.s;
+      C.fill();
+    }
+    if (light) {
+      C.beginPath();
+      light();
+      C.fillStyle = t.l;
+      C.fill();
+    }
+    C.restore();
+    C.beginPath();
+    path();
   }
-  ctx.closePath();
-  ctx.fillStyle = fill;
-  ctx.fill();
-}
-
-function eyes(ctx, x, y, r, p, two = true) {
-  if (p.eye !== '#ffffff') {
-    // shadow units: glowing eyes
-    ctx.save();
-    ctx.shadowColor = p.eye;
-    ctx.shadowBlur = r * 3;
-    circle(ctx, x, y, r * 0.8, p.eye);
-    if (two) circle(ctx, x - r * 1.9, y, r * 0.7, p.eye);
-    ctx.restore();
-    return;
-  }
-  circle(ctx, x, y, r, p.eye);
-  circle(ctx, x + r * 0.35, y, r * 0.5, p.pupil);
-  if (two) {
-    circle(ctx, x - r * 1.9, y, r * 0.85, p.eye);
-    circle(ctx, x - r * 1.6, y, r * 0.45, p.pupil);
+  if (lw) {
+    C.lineWidth = lw;
+    C.strokeStyle = OUTLINE;
+    C.lineJoin = 'round';
+    C.stroke();
   }
 }
 
-function bodyColor(look, p) {
-  if (look.wood) return '#8a5a35';
-  if (look.rock) return darken(p.main, 0.15);
-  if (look.head === 'cap') return p.second;
-  if (look.skinBody || look.greenSkin) return p.skin;
-  return p.main;
+function flat(path, fill) {
+  C.beginPath();
+  path();
+  C.fillStyle = fill;
+  C.fill();
+}
+
+// A thick outlined stroke (limbs, poles, stalks).
+function limb(x1, y1, x2, y2, w, color, cx, cy) {
+  for (const [c, ww] of [[OUTLINE, w + LW * 2], [color, w]]) {
+    C.beginPath();
+    C.moveTo(x1, y1);
+    if (cx !== undefined) C.quadraticCurveTo(cx, cy, x2, y2);
+    else C.lineTo(x2, y2);
+    C.strokeStyle = c;
+    C.lineWidth = ww;
+    C.lineCap = 'round';
+    C.stroke();
+  }
+}
+
+function glow(x, y, r, color, a = 0.55) {
+  const g = C.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, alpha(color, a));
+  g.addColorStop(1, alpha(color, 0));
+  C.fillStyle = g;
+  C.beginPath();
+  C.arc(x, y, r, 0, TAU);
+  C.fill();
+}
+
+function starPath(x, y, r, points = 5, inner = 0.45) {
+  return () => {
+    for (let i = 0; i < points * 2; i++) {
+      const rad = i % 2 ? r * inner : r;
+      const a = -Math.PI / 2 + (i * Math.PI) / points;
+      C.lineTo(x + Math.cos(a) * rad, y + Math.sin(a) * rad);
+    }
+    C.closePath();
+  };
 }
 
 function swing(u) {
   return u.atkAnim > 0 ? Math.sin(((0.22 - u.atkAnim) / 0.22) * Math.PI) : 0;
 }
 
-// ---- heads -------------------------------------------------------------
-function drawHead(ctx, kind, hx, hy, hr, p, u, t) {
+function step(u, amt) {
+  return u.state === 'walk' ? Math.sin(u.walkPhase) * amt : 0;
+}
+
+// ---------- faces ----------
+function eyes(p, x, y, s = 1) {
+  if (p.enemy) {
+    glow(x + 0.09 * s, y, 0.3 * s, p.eye, 0.35);
+    part(E(x, y, 0.075 * s, 0.05 * s, -0.3), p.eye, null, null, LW * 0.6);
+    part(E(x + 0.18 * s, y, 0.065 * s, 0.045 * s, 0.3), p.eye, null, null, LW * 0.6);
+    C.beginPath();
+    C.moveTo(x - 0.1 * s, y - 0.13 * s);
+    C.lineTo(x + 0.07 * s, y - 0.07 * s);
+    C.moveTo(x + 0.28 * s, y - 0.13 * s);
+    C.lineTo(x + 0.12 * s, y - 0.07 * s);
+    C.lineWidth = 0.055 * s;
+    C.lineCap = 'round';
+    C.strokeStyle = OUTLINE;
+    C.stroke();
+    return;
+  }
+  for (const [dx, k] of [[0, 1], [0.19, 0.86]]) {
+    part(E(x + dx * s, y, 0.085 * s * k, 0.115 * s * k), p.eye, null, null, LW * 0.55);
+    flat(E(x + dx * s + 0.03 * s, y + 0.02 * s, 0.05 * s * k, 0.07 * s * k), p.pupil);
+    flat(E(x + dx * s + 0.05 * s, y - 0.02 * s, 0.02 * s, 0.024 * s), '#ffffff');
+  }
+  flat(E(x - 0.05 * s, y + 0.14 * s, 0.06 * s, 0.03 * s), 'rgba(255,110,110,0.4)');
+}
+
+function mouth(p, x, y, s = 1) {
+  C.beginPath();
+  if (p.enemy) {
+    C.moveTo(x - 0.07 * s, y + 0.01 * s);
+    C.lineTo(x + 0.08 * s, y - 0.01 * s);
+  } else {
+    C.arc(x, y - 0.04 * s, 0.07 * s, 0.35, Math.PI - 0.35);
+  }
+  C.lineWidth = 0.035 * s;
+  C.lineCap = 'round';
+  C.strokeStyle = OUTLINE;
+  C.stroke();
+}
+
+// Glowing slit eyes for the big units.
+function slits(p, x, y, s = 1) {
+  glow(x + 0.1 * s, y, 0.28 * s, p.slit, 0.4);
+  part(RR(x - 0.05 * s, y - 0.03 * s, 0.1 * s, 0.06 * s, 0.02 * s), p.slit, null, null, LW * 0.5);
+  part(RR(x + 0.11 * s, y - 0.03 * s, 0.1 * s, 0.06 * s, 0.02 * s), p.slit, null, null, LW * 0.5);
+}
+
+function capShape(p, cx, cy, s) {
+  const path = () => {
+    C.moveTo(cx - 0.72 * s, cy);
+    C.bezierCurveTo(cx - 0.74 * s, cy - 0.95 * s, cx + 0.74 * s, cy - 0.95 * s, cx + 0.72 * s, cy);
+    C.quadraticCurveTo(cx, cy + 0.13 * s, cx - 0.72 * s, cy);
+  };
+  part(path, p.main, E(cx + 0.45 * s, cy - 0.05 * s, 0.55 * s, 0.35 * s), E(cx - 0.28 * s, cy - 0.48 * s, 0.24 * s, 0.11 * s, -0.4));
+  const spot = mix(p.second, '#ffffff', 0.35);
+  for (const [x, y, r] of [[-0.32, -0.32, 0.12], [0.12, -0.55, 0.1], [0.42, -0.2, 0.09], [-0.05, -0.18, 0.07]]) {
+    part(E(cx + x * s, cy + y * s, r * s, r * 0.7 * s), spot, null, null, LW * 0.6);
+  }
+}
+
+// ---------- head decorations (hx, hy = top-centre of the head, s = head size) ----------
+function headDeco(kind, p, hx, hy, s, u, t) {
   switch (kind) {
-    case 'cap': {
-      ctx.beginPath();
-      ctx.ellipse(hx, hy - hr * 0.25, hr * 1.45, hr * 1.05, 0, Math.PI, TAU);
-      ctx.closePath();
-      ctx.fillStyle = p.main;
-      ctx.fill();
-      circle(ctx, hx - hr * 0.6, hy - hr * 0.75, hr * 0.22, p.second);
-      circle(ctx, hx + hr * 0.35, hy - hr * 0.95, hr * 0.28, p.second);
-      circle(ctx, hx + hr * 0.95, hy - hr * 0.45, hr * 0.17, p.second);
-      break;
-    }
-    case 'leaf':
-      ellipse(ctx, hx - hr * 0.3, hy - hr * 1.0, hr * 0.35, hr * 0.8, p.accent, -0.5);
-      ellipse(ctx, hx + hr * 0.4, hy - hr * 1.05, hr * 0.3, hr * 0.7, lighten(p.accent, 0.2), 0.5);
-      break;
     case 'horns':
-      for (const sgn of [-1, 1]) {
-        ctx.beginPath();
-        ctx.moveTo(hx + sgn * hr * 0.35 - hr * 0.2, hy - hr * 0.6);
-        ctx.quadraticCurveTo(hx + sgn * hr * 1.1, hy - hr * 1.2, hx + sgn * hr * 0.8, hy - hr * 1.75);
-        ctx.lineTo(hx + sgn * hr * 0.35 + hr * 0.15, hy - hr * 0.7);
-        ctx.closePath();
-        ctx.fillStyle = p.second;
-        ctx.fill();
+      for (const sg of [-1, 1]) {
+        part(() => {
+          C.moveTo(hx + sg * 0.12 * s, hy + 0.06 * s);
+          C.quadraticCurveTo(hx + sg * 0.42 * s, hy - 0.05 * s, hx + sg * 0.34 * s, hy - 0.36 * s);
+          C.quadraticCurveTo(hx + sg * 0.26 * s, hy - 0.12 * s, hx + sg * 0.02 * s, hy + 0.1 * s);
+          C.closePath();
+        }, p.second, null, null);
       }
-      break;
-    case 'stalks':
-      for (const dx of [-0.35, 0.35]) {
-        line(ctx, hx + dx * hr, hy - hr * 0.5, hx + dx * hr * 1.4, hy - hr * 1.5, p.skin, hr * 0.18);
-        circle(ctx, hx + dx * hr * 1.4, hy - hr * 1.6, hr * 0.32, p.eye);
-        circle(ctx, hx + dx * hr * 1.4 + hr * 0.1, hy - hr * 1.6, hr * 0.15, p.pupil);
-      }
-      break;
-    case 'bowl':
-      ctx.beginPath();
-      ctx.arc(hx, hy, hr * 1.3, 0, TAU);
-      ctx.fillStyle = 'rgba(200,240,255,0.18)';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(230,250,255,0.75)';
-      ctx.lineWidth = hr * 0.12;
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(hx, hy, hr * 1.05, -2.4, -1.6);
-      ctx.strokeStyle = 'rgba(255,255,255,0.8)';
-      ctx.stroke();
       break;
     case 'ears':
-      for (const sgn of [-1, 1]) {
-        ctx.beginPath();
-        ctx.moveTo(hx + sgn * hr * 0.6, hy - hr * 0.3);
-        ctx.lineTo(hx + sgn * hr * 1.9, hy - hr * 0.9);
-        ctx.lineTo(hx + sgn * hr * 0.7, hy + hr * 0.15);
-        ctx.closePath();
-        ctx.fillStyle = p.skin;
-        ctx.fill();
+      for (const sg of [-1, 1]) {
+        part(POLY([hx + sg * 0.26 * s, hy + 0.3 * s, hx + sg * 0.72 * s, hy + 0.02 * s, hx + sg * 0.3 * s, hy + 0.5 * s]), p.skin, null, null);
+        flat(POLY([hx + sg * 0.32 * s, hy + 0.33 * s, hx + sg * 0.6 * s, hy + 0.12 * s, hx + sg * 0.33 * s, hy + 0.44 * s]), tone(p.skin).s);
       }
-      break;
-    case 'hood':
-      ctx.beginPath();
-      ctx.moveTo(hx - hr * 1.15, hy + hr * 0.5);
-      ctx.quadraticCurveTo(hx - hr * 1.2, hy - hr * 1.4, hx - hr * 0.3, hy - hr * 1.9);
-      ctx.quadraticCurveTo(hx + hr * 1.3, hy - hr * 1.2, hx + hr * 1.1, hy + hr * 0.4);
-      ctx.quadraticCurveTo(hx + hr * 0.4, hy - hr * 0.6, hx - hr * 0.2, hy - hr * 0.6);
-      ctx.quadraticCurveTo(hx - hr * 0.7, hy - hr * 0.3, hx - hr * 1.15, hy + hr * 0.5);
-      ctx.fillStyle = p.main;
-      ctx.fill();
       break;
     case 'cog': {
-      const cx = hx;
-      const cy = hy - hr * 0.95;
-      ctx.beginPath();
-      for (let i = 0; i < 16; i++) {
-        const a = (i / 16) * TAU + t * 0.8;
-        const rad = i % 2 ? hr * 0.75 : hr * 0.95;
-        ctx.lineTo(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad * 0.8);
-      }
-      ctx.closePath();
-      ctx.fillStyle = p.second;
-      ctx.fill();
-      circle(ctx, cx, cy, hr * 0.3, p.dark);
+      const cy = hy - 0.12 * s;
+      const r = 0.26 * s;
+      const rot = t * 0.9;
+      part(() => {
+        for (let i = 0; i < 20; i++) {
+          const a = (i / 20) * TAU + rot;
+          const rad = i % 4 < 2 ? r : r * 0.78;
+          C.lineTo(hx + Math.cos(a) * rad, cy + Math.sin(a) * rad);
+        }
+        C.closePath();
+      }, p.accent, E(hx + r * 0.5, cy + r * 0.4, r * 0.8, r * 0.7), null);
+      part(E(hx, cy, r * 0.32, r * 0.32), p.dark, null, null, LW * 0.6);
       break;
     }
-    case 'goggles':
-      rrect(ctx, hx - hr * 1.0, hy - hr * 0.45, hr * 2.0, hr * 0.35, hr * 0.15, p.dark);
-      circle(ctx, hx + hr * 0.45, hy - hr * 0.28, hr * 0.32, p.accent);
-      circle(ctx, hx - hr * 0.2, hy - hr * 0.28, hr * 0.28, p.accent);
-      break;
-    case 'chimney': {
-      rrect(ctx, hx - hr * 0.3, hy - hr * 1.9, hr * 0.6, hr * 1.2, hr * 0.1, p.dark);
-      for (let i = 0; i < 3; i++) {
-        const k = (t * 0.8 + i / 3) % 1;
-        circle(ctx, hx - hr * 0.2 - k * hr * 1.2, hy - hr * 2.1 - k * hr * 2.2, hr * (0.25 + k * 0.45), `rgba(235,235,235,${0.55 * (1 - k)})`);
-      }
+    case 'star': {
+      glow(hx, hy - 0.16 * s, 0.4 * s, p.glow, 0.5);
+      const wob = Math.sin(t * 3) * 0.06;
+      C.save();
+      C.translate(hx, hy - 0.16 * s);
+      C.rotate(wob);
+      part(starPath(0, 0, 0.22 * s), p.glow, null, null);
+      C.restore();
       break;
     }
-    case 'star':
-      ctx.save();
-      ctx.shadowColor = p.glow;
-      ctx.shadowBlur = hr;
-      star(ctx, hx, hy - hr * 1.15, hr * 0.7, p.glow);
-      ctx.restore();
-      break;
-    case 'halo':
-      ctx.beginPath();
-      ctx.ellipse(hx, hy - hr * 1.35, hr * 0.85, hr * 0.28, 0, 0, TAU);
-      ctx.strokeStyle = p.glow;
-      ctx.lineWidth = hr * 0.18;
-      ctx.stroke();
-      break;
     case 'lamp':
-      ctx.beginPath();
-      ctx.arc(hx, hy - hr * 0.15, hr * 1.05, Math.PI, TAU);
-      ctx.closePath();
-      ctx.fillStyle = p.main;
-      ctx.fill();
-      ctx.save();
-      ctx.shadowColor = p.glow;
-      ctx.shadowBlur = hr * 2;
-      circle(ctx, hx + hr * 0.55, hy - hr * 0.75, hr * 0.28, p.glow);
-      ctx.restore();
-      break;
-    case 'antenna':
-      for (const dx of [-0.2, 0.4]) {
-        ctx.beginPath();
-        ctx.moveTo(hx + dx * hr, hy - hr * 0.5);
-        ctx.quadraticCurveTo(hx + dx * hr + hr * 0.8, hy - hr * 1.6, hx + dx * hr + hr * 1.2, hy - hr * 1.5);
-        ctx.strokeStyle = p.dark;
-        ctx.lineWidth = hr * 0.12;
-        ctx.stroke();
-        ctx.save();
-        ctx.shadowColor = p.glow;
-        ctx.shadowBlur = hr;
-        circle(ctx, hx + dx * hr + hr * 1.2, hy - hr * 1.5, hr * 0.2, p.glow);
-        ctx.restore();
-      }
+      part(() => {
+        C.moveTo(hx - 0.42 * s, hy + 0.22 * s);
+        C.bezierCurveTo(hx - 0.42 * s, hy - 0.3 * s, hx + 0.42 * s, hy - 0.3 * s, hx + 0.42 * s, hy + 0.22 * s);
+        C.closePath();
+      }, p.main, E(hx + 0.3 * s, hy + 0.1 * s, 0.25 * s, 0.3 * s), E(hx - 0.15 * s, hy - 0.05 * s, 0.1 * s, 0.05 * s));
+      part(RR(hx - 0.5 * s, hy + 0.16 * s, 1.0 * s, 0.09 * s, 0.04 * s), tone(p.main).s, null, null, LW * 0.7);
+      glow(hx + 0.2 * s, hy - 0.02 * s, 0.35 * s, p.glow, 0.6);
+      part(E(hx + 0.2 * s, hy - 0.02 * s, 0.09 * s, 0.09 * s), p.glow, null, null, LW * 0.6);
       break;
     case 'spikes':
       for (let i = 0; i < 3; i++) {
-        const sx = hx - hr * 0.8 + i * hr * 0.7;
-        ctx.beginPath();
-        ctx.moveTo(sx - hr * 0.3, hy - hr * 0.4);
-        ctx.lineTo(sx, hy - hr * 1.3);
-        ctx.lineTo(sx + hr * 0.3, hy - hr * 0.4);
-        ctx.closePath();
-        ctx.fillStyle = p.second;
-        ctx.fill();
+        const sx = hx - 0.22 * s + i * 0.22 * s;
+        part(POLY([sx - 0.1 * s, hy + 0.12 * s, sx + 0.01 * s, hy - 0.26 * s, sx + 0.1 * s, hy + 0.12 * s]), p.second, null, null);
+      }
+      break;
+    case 'antenna':
+      for (const dx of [-0.08, 0.1]) {
+        limb(hx + dx * s, hy + 0.1 * s, hx + dx * s + 0.3 * s, hy - 0.35 * s, 0.035 * s, p.dark, hx + dx * s + 0.05 * s, hy - 0.3 * s);
+        glow(hx + dx * s + 0.3 * s, hy - 0.35 * s, 0.16 * s, p.glow, 0.7);
+        part(E(hx + dx * s + 0.3 * s, hy - 0.35 * s, 0.06 * s, 0.06 * s), p.glow, null, null, LW * 0.5);
       }
       break;
     default:
@@ -233,371 +241,548 @@ function drawHead(ctx, kind, hx, hy, hr, p, u, t) {
   }
 }
 
-// ---- weapons -----------------------------------------------------------
-function drawWeapon(ctx, kind, wx, wy, R, p, u, t) {
+// ---------- weapons (drawn at a hand pivot) ----------
+function weapon(kind, p, look, x, y, u, t, size = 1) {
   const s = swing(u);
-  ctx.save();
-  ctx.translate(wx, wy);
+  C.save();
+  C.translate(x, y);
+  C.scale(size, size);
   switch (kind) {
     case 'club':
-      ctx.rotate(-0.9 + s * 1.9);
-      line(ctx, 0, 0, 0, -R * 1.0, '#7a4b2a', R * 0.2);
-      circle(ctx, 0, -R * 1.05, R * 0.28, '#8f5c33');
+      C.rotate(-0.6 - s * 1.4);
+      part(RR(-0.045, -0.5, 0.09, 0.54, 0.04), '#7a4b2a');
+      part(E(0, -0.56, 0.13, 0.13), '#94603a', E(0.09, -0.5, 0.11, 0.13), E(-0.04, -0.62, 0.04, 0.03));
       break;
-    case 'blade':
-      ctx.rotate(-0.8 + s * 1.9);
-      line(ctx, 0, R * 0.1, 0, -R * 0.15, p.dark, R * 0.22);
-      line(ctx, -R * 0.25, -R * 0.15, R * 0.25, -R * 0.15, p.dark, R * 0.12);
-      line(ctx, 0, -R * 0.2, 0, -R * 1.25, '#dfe6ee', R * 0.16);
-      break;
-    case 'staff':
-      ctx.rotate(-0.15 + s * 0.5);
-      line(ctx, 0, R * 0.9, 0, -R * 1.3, '#6b4a2b', R * 0.14);
-      ctx.shadowColor = p.glow;
-      ctx.shadowBlur = R * 0.8;
-      circle(ctx, 0, -R * 1.4, R * 0.28, p.accent);
-      break;
-    case 'sling':
-      ctx.rotate(t * 10 * (s > 0 ? 2 : 0.4));
-      line(ctx, 0, 0, R * 0.6, -R * 0.2, '#6b4a2b', R * 0.08);
-      circle(ctx, R * 0.6, -R * 0.2, R * 0.2, p.second);
-      break;
-    case 'claw': {
-      ctx.rotate(-0.3 + s * 0.6);
-      const open = 0.35 + s * 0.4;
-      ctx.fillStyle = p.accent;
-      ctx.beginPath();
-      ctx.ellipse(R * 0.25, -R * 0.1, R * 0.5, R * 0.3, -open, 0, TAU);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.ellipse(R * 0.25, R * 0.12, R * 0.45, R * 0.22, open * 0.6, 0, TAU);
-      ctx.fill();
+    case 'blade': {
+      C.rotate(-0.5 - s * 1.5);
+      const bright = look.head === 'star' ? p.glow : '#e8eef5';
+      if (look.head === 'star') glow(0, -0.4, 0.35, p.glow, 0.35);
+      part(POLY([-0.05, -0.15, 0, -0.68, 0.05, -0.15]), bright, POLY([0, -0.7, 0.06, -0.15, 0, -0.15]), null);
+      part(RR(-0.13, -0.17, 0.26, 0.06, 0.03), '#d6a83a');
+      part(RR(-0.035, -0.12, 0.07, 0.17, 0.03), p.dark);
       break;
     }
-    case 'bow':
-      ctx.beginPath();
-      ctx.arc(0, 0, R * 0.8, -1.2, 1.2);
-      ctx.strokeStyle = p.dark;
-      ctx.lineWidth = R * 0.12;
-      ctx.stroke();
-      line(ctx, Math.cos(-1.2) * R * 0.8, Math.sin(-1.2) * R * 0.8, -s * R * 0.4 + Math.cos(1.2) * R * 0.0, 0, p.accent, R * 0.05);
-      line(ctx, -s * R * 0.4, 0, Math.cos(1.2) * R * 0.8, Math.sin(1.2) * R * 0.8, p.accent, R * 0.05);
+    case 'claw': {
+      C.rotate(-0.35 + s * 0.5);
+      const open = 0.3 + s * 0.45;
+      part(E(-0.05, 0.02, 0.1, 0.09), p.accent);
+      part(E(0.16, -0.06, 0.2, 0.11, -open), p.accent, E(0.2, 0.02, 0.2, 0.08, -open), E(0.1, -0.12, 0.07, 0.03, -open));
+      part(E(0.14, 0.08, 0.17, 0.08, open * 0.6), p.accent, E(0.18, 0.12, 0.16, 0.05, open * 0.6), null);
       break;
-    case 'spear':
-      ctx.rotate(-0.12 - s * 0.2);
-      ctx.translate(s * R * 0.6, 0);
-      line(ctx, -R * 1.0, 0, R * 1.6, 0, '#7a5232', R * 0.12);
-      ctx.beginPath();
-      ctx.moveTo(R * 1.6, -R * 0.18);
-      ctx.lineTo(R * 2.0, 0);
-      ctx.lineTo(R * 1.6, R * 0.18);
-      ctx.closePath();
-      ctx.fillStyle = '#dfe6ee';
-      ctx.fill();
-      break;
-    case 'gun':
-      rrect(ctx, -R * 0.2, -R * 0.2, R * 1.2, R * 0.32, R * 0.08, p.dark);
-      rrect(ctx, -R * 0.1, -R * 0.05, R * 0.3, R * 0.4, R * 0.06, p.main);
-      if (s > 0.3) circle(ctx, R * 1.15, -R * 0.05, R * 0.25 * s, '#ffe680');
-      break;
-    case 'orb':
-      ctx.shadowColor = p.glow;
-      ctx.shadowBlur = R;
-      circle(ctx, R * 0.25 + s * R * 0.3, -R * 0.3 + Math.sin(t * 4) * R * 0.08, R * 0.32, p.glow);
-      break;
+    }
     case 'pick':
-      ctx.rotate(-1 + s * 2);
-      line(ctx, 0, R * 0.1, 0, -R * 1.0, '#7a4b2a', R * 0.14);
-      ctx.beginPath();
-      ctx.moveTo(-R * 0.55, -R * 0.85);
-      ctx.quadraticCurveTo(0, -R * 1.25, R * 0.55, -R * 0.85);
-      ctx.strokeStyle = '#c9d1da';
-      ctx.lineWidth = R * 0.16;
-      ctx.stroke();
+      C.rotate(-0.7 - s * 1.6);
+      part(RR(-0.04, -0.55, 0.08, 0.6, 0.03), '#7a4b2a');
+      for (const [c, w] of [[OUTLINE, 0.13 + LW * 2], ['#c9d1da', 0.13]]) {
+        C.beginPath();
+        C.moveTo(-0.32, -0.42);
+        C.quadraticCurveTo(0, -0.7, 0.32, -0.42);
+        C.strokeStyle = c;
+        C.lineWidth = w;
+        C.lineCap = 'round';
+        C.stroke();
+      }
       break;
-    case 'lantern':
-      line(ctx, 0, 0, 0, R * 0.3, p.dark, R * 0.06);
-      rrect(ctx, -R * 0.22, R * 0.3, R * 0.44, R * 0.5, R * 0.08, p.dark);
-      ctx.shadowColor = p.glow;
-      ctx.shadowBlur = R * 1.5;
-      circle(ctx, 0, R * 0.55, R * 0.16, p.glow);
+    case 'sling': {
+      const spin = t * (s > 0 ? 18 : 6);
+      const sx = Math.cos(spin) * 0.26;
+      const sy = -0.3 + Math.sin(spin) * 0.12;
+      limb(0, 0, sx, sy, 0.025, '#6b4a2b');
+      glow(sx, sy, 0.2, '#ffb347', 0.6);
+      part(E(sx, sy, 0.08, 0.08), p.second, null, null, LW * 0.7);
       break;
-    case 'drill': {
-      ctx.translate(s * R * 0.3, 0);
-      ctx.beginPath();
-      ctx.moveTo(0, -R * 0.35);
-      ctx.lineTo(R * 1.1, 0);
-      ctx.lineTo(0, R * 0.35);
-      ctx.closePath();
-      ctx.fillStyle = '#c9d1da';
-      ctx.fill();
-      const k = (t * 6) % 1;
-      for (let i = 0; i < 3; i++) {
-        const x = ((i + k) / 3) * R * 0.9;
-        line(ctx, x, -R * 0.35 * (1 - x / (R * 1.1)), x + R * 0.1, R * 0.35 * (1 - x / (R * 1.1)), '#8a929c', R * 0.06);
+    }
+    case 'bow': {
+      const pull = s * 0.14;
+      for (const [c, w] of [[OUTLINE, 0.07 + LW * 2], ['#8a5a32', 0.07]]) {
+        C.beginPath();
+        C.arc(-0.12, 0, 0.42, -1.15, 1.15);
+        C.strokeStyle = c;
+        C.lineWidth = w;
+        C.lineCap = 'round';
+        C.stroke();
+      }
+      const tx = -0.12 + Math.cos(-1.15) * 0.42;
+      const ty = Math.sin(-1.15) * 0.42;
+      C.beginPath();
+      C.moveTo(tx, ty);
+      C.lineTo(-0.02 - pull, 0);
+      C.lineTo(tx, -ty);
+      C.strokeStyle = '#f4f0e0';
+      C.lineWidth = 0.025;
+      C.stroke();
+      if (u.atkAnim <= 0 || s < 0.8) {
+        limb(-0.04 - pull, 0, 0.42 - pull, 0, 0.03, '#d9c08a');
+        part(POLY([0.42 - pull, -0.06, 0.54 - pull, 0, 0.42 - pull, 0.06]), p.accent, null, null, LW * 0.6);
       }
       break;
     }
+    case 'gun': {
+      const kick = s * 0.06;
+      C.translate(-kick, 0);
+      part(RR(-0.22, -0.04, 0.26, 0.16, 0.05), '#7a4b2a');
+      part(RR(-0.02, -0.08, 0.5, 0.12, 0.04), p.main, RR(-0.02, -0.0, 0.5, 0.05, 0.02), RR(0.02, -0.07, 0.4, 0.025, 0.01));
+      part(POLY([0.46, -0.1, 0.58, -0.15, 0.58, 0.09, 0.46, 0.04]), p.main);
+      if (s > 0.3) {
+        glow(0.66, -0.03, 0.3 * s, '#ffe680', 0.9);
+        part(starPath(0.66, -0.03, 0.12 * s, 6, 0.5), '#fff3a0', null, null, LW * 0.6);
+      }
+      break;
+    }
+    case 'orb': {
+      const bob = Math.sin(t * 4) * 0.05;
+      const ox = 0.12 + s * 0.15;
+      glow(ox, -0.28 + bob, 0.38, p.glow, 0.6);
+      part(E(ox, -0.28 + bob, 0.13, 0.13), p.glow, null, E(ox - 0.04, -0.32 + bob, 0.05, 0.04), LW * 0.7);
+      break;
+    }
+    case 'lantern': {
+      const sway = Math.sin(t * 3) * 0.15;
+      C.rotate(sway);
+      limb(0, 0, 0, 0.14, 0.02, p.dark);
+      glow(0, 0.3, 0.38, p.glow, 0.6);
+      part(RR(-0.11, 0.12, 0.22, 0.3, 0.06), p.dark);
+      part(E(0, 0.27, 0.07, 0.09), p.glow, null, null, LW * 0.5);
+      break;
+    }
+    case 'drill': {
+      C.translate(s * 0.12, 0);
+      part(RR(-0.18, -0.16, 0.22, 0.32, 0.06), p.dark);
+      part(POLY([0.02, -0.2, 0.62, 0, 0.02, 0.2]), '#c9d1da', POLY([0.02, 0.0, 0.62, 0, 0.02, 0.2]), null);
+      const k = (t * 5) % 1;
+      C.strokeStyle = 'rgba(43,27,23,0.6)';
+      C.lineWidth = 0.025;
+      for (let i = 0; i < 3; i++) {
+        const xx = 0.04 + ((i + k) / 3) * 0.5;
+        const hh = 0.2 * (1 - xx / 0.62);
+        C.beginPath();
+        C.moveTo(xx, -hh);
+        C.lineTo(xx + 0.06, hh);
+        C.stroke();
+      }
+      break;
+    }
+    case 'spear':
+      C.rotate(-0.08 - s * 0.15);
+      C.translate(s * 0.3, 0);
+      limb(-0.6, 0, 0.75, 0, 0.05, '#8a5a32');
+      part(POLY([0.72, -0.09, 0.98, 0, 0.72, 0.09]), '#e8eef5', POLY([0.72, 0, 0.98, 0, 0.72, 0.09]), null);
+      part(POLY([0.66, -0.07, 0.74, -0.02, 0.66, 0.04]), p.accent, null, null, LW * 0.6);
+      break;
     default:
       break;
   }
-  ctx.restore();
+  C.restore();
 }
 
-// ---- bodies ------------------------------------------------------------
-function feet(ctx, R, u, p, spread = 0.4, y = 0) {
-  const step = u.state === 'walk' ? Math.sin(u.walkPhase) * R * 0.3 : 0;
-  ellipse(ctx, -R * spread + step, y - R * 0.08, R * 0.32, R * 0.16, p.dark);
-  ellipse(ctx, R * spread - step, y - R * 0.08, R * 0.32, R * 0.16, p.dark);
+function bodyColor(look, p) {
+  if (look.wood) return '#94603a';
+  if (look.rock) return tone(p.main).s;
+  if (look.cracks) return mix(p.dark, p.accent, 0.4);
+  if (look.head === 'lamp' && look.body === 'round') return p.skin;
+  if (look.skinBody || look.greenSkin) return p.skin;
+  return p.main;
 }
 
-function drawRound(ctx, R, p, look, u, t) {
-  feet(ctx, R, u, p);
-  const col = bodyColor(look, p);
+function feetPair(p, u, spread, w, h = 0.09) {
+  const st = step(u, 0.09);
+  part(E(-spread + st, -h * 0.7, w, h), p.dark);
+  part(E(spread - st, -h * 0.7, w, h), p.dark);
+}
+
+// ---------- bodies ----------
+function drawRound(p, look, u, t) {
+  feetPair(p, u, 0.17, 0.15);
   if (look.head === 'cap') {
-    // mushroom stem body with a big cap
-    rrect(ctx, -R * 0.7, -R * 1.5, R * 1.4, R * 1.45, R * 0.55, col);
-    eyes(ctx, R * 0.38, -R * 0.95, R * 0.17, p);
-    drawHead(ctx, 'cap', 0, -R * 1.45, R * 0.9, p, u, t);
-  } else {
-    ellipse(ctx, 0, -R, R, R * 0.95, col);
-    ellipse(ctx, R * 0.1, -R * 0.75, R * 0.6, R * 0.45, lighten(col, 0.18));
-    if (look.metal) {
-      circle(ctx, -R * 0.55, -R * 1.2, R * 0.08, p.dark);
-      circle(ctx, -R * 0.55, -R * 0.8, R * 0.08, p.dark);
-    }
-    drawHead(ctx, look.head, R * 0.1, -R * 1.5, R * 0.7, p, u, t);
-    eyes(ctx, R * 0.48, -R * 1.2, R * 0.18, p);
-    if (look.head === 'stalks') ellipse(ctx, R * 0.4, -R * 1.2, R * 0.1, R * 0.06, p.dark);
+    // Sporeling: cream stem, red spotted cap
+    part(RR(-0.32, -0.92, 0.64, 0.88, 0.28), p.second, E(0.36, -0.4, 0.3, 0.6), E(-0.16, -0.68, 0.07, 0.15));
+    eyes(p, -0.02, -0.6);
+    mouth(p, 0.08, -0.4);
+    capShape(p, 0, -0.82, 1);
+    weapon(look.weapon, p, look, 0.36, -0.42, u, t);
+    return;
   }
-  drawWeapon(ctx, look.weapon, R * 0.85, -R * 0.85, R, p, u, t);
-}
-
-function drawTall(ctx, R, p, look, u, t) {
-  const step = u.state === 'walk' ? Math.sin(u.walkPhase) * R * 0.25 : 0;
-  line(ctx, -R * 0.25 + step, -R * 0.6, -R * 0.25 + step, -R * 0.05, p.dark, R * 0.22);
-  line(ctx, R * 0.25 - step, -R * 0.6, R * 0.25 - step, -R * 0.05, p.dark, R * 0.22);
-  const robe = look.head === 'cap' ? p.second : p.main;
-  ctx.beginPath();
-  ctx.moveTo(-R * 0.75, -R * 0.45);
-  ctx.quadraticCurveTo(-R * 0.75, -R * 2.0, 0, -R * 2.05);
-  ctx.quadraticCurveTo(R * 0.75, -R * 2.0, R * 0.75, -R * 0.45);
-  ctx.closePath();
-  ctx.fillStyle = robe;
-  ctx.fill();
-  line(ctx, -R * 0.7, -R * 1.05, R * 0.7, -R * 1.05, darken(robe, 0.25), R * 0.14);
-  const hx = R * 0.1;
-  const hy = -R * 2.35;
-  const hr = R * 0.6;
-  if (look.head === 'hood') {
-    circle(ctx, hx, hy, hr, p.skin);
-    eyes(ctx, hx + hr * 0.45, hy, hr * 0.26, p);
-    drawHead(ctx, 'hood', hx, hy, hr, p, u, t);
-  } else {
-    circle(ctx, hx, hy, hr, look.head === 'cap' ? p.second : p.skin);
-    eyes(ctx, hx + hr * 0.45, hy - hr * 0.05, hr * 0.26, p);
-    drawHead(ctx, look.head, hx, hy, hr, p, u, t);
-  }
-  drawWeapon(ctx, look.weapon, R * 0.7, -R * 1.25, R, p, u, t);
-}
-
-function drawBlock(ctx, R, p, look, u, t) {
-  const step = u.state === 'walk' ? Math.sin(u.walkPhase) * R * 0.18 : 0;
   const col = bodyColor(look, p);
-  const dark = darken(col, 0.3);
-  if (look.head === 'shell') {
-    // spiral shell on the back
-    circle(ctx, -R * 0.6, -R * 1.5, R * 0.95, p.second);
-    ctx.beginPath();
-    for (let a = 0; a < 9; a += 0.2) ctx.lineTo(-R * 0.6 + Math.cos(a) * a * R * 0.1, -R * 1.5 + Math.sin(a) * a * R * 0.1);
-    ctx.strokeStyle = darken(p.second, 0.35);
-    ctx.lineWidth = R * 0.08;
-    ctx.stroke();
+  if (look.head === 'star') {
+    // comet tail streaming behind
+    const wv = Math.sin(t * 6) * 0.04;
+    flat(() => {
+      C.moveTo(-0.2, -0.85);
+      C.quadraticCurveTo(-0.7, -0.95 + wv, -1.0, -0.7 + wv);
+      C.quadraticCurveTo(-0.6, -0.6, -0.3, -0.45);
+      C.closePath();
+    }, alpha(p.glow, 0.55));
   }
-  rrect(ctx, -R * 0.75 + step, -R * 0.65, R * 0.5, R * 0.62, R * 0.12, dark);
-  rrect(ctx, R * 0.25 - step, -R * 0.65, R * 0.5, R * 0.62, R * 0.12, dark);
-  const swingA = swing(u);
-  circle(ctx, -R * 0.95, -R * 1.15, R * 0.38, dark);
-  rrect(ctx, -R * 1.0, -R * 2.05, R * 2.0, R * 1.55, R * 0.4, col);
+  if (look.greenSkin) {
+    // gale scarf trailing in the wind
+    const wv = Math.sin(t * 8) * 0.05;
+    part(() => {
+      C.moveTo(-0.3, -0.5);
+      C.quadraticCurveTo(-0.6, -0.55 + wv, -0.78, -0.42 - wv);
+      C.lineTo(-0.66, -0.34);
+      C.quadraticCurveTo(-0.5, -0.4, -0.28, -0.38);
+      C.closePath();
+    }, p.main);
+  }
+  part(E(0, -0.5, 0.46, 0.48), col, E(0.32, -0.32, 0.36, 0.5), E(-0.2, -0.76, 0.09, 0.13, -0.4));
+  if (look.metal) {
+    part(RR(-0.46, -0.44, 0.92, 0.12, 0.05), tone(col).s, null, null, LW * 0.7);
+    for (const [x, y] of [[-0.3, -0.3], [0.3, -0.3], [-0.36, -0.62]]) flat(E(x, y, 0.035, 0.035), p.dark);
+  } else if (look.greenSkin) {
+    part(RR(-0.36, -0.52, 0.72, 0.12, 0.05), p.main, null, null, LW * 0.7);
+  } else {
+    flat(E(0.1, -0.32, 0.22, 0.16), alpha(tone(col).l, 0.6));
+  }
+  const deco = look.head;
+  if (deco === 'stalks') {
+    // crab: eyes on stalks
+    for (const dx of [-0.12, 0.16]) {
+      limb(dx, -0.88, dx * 1.3 + 0.03, -1.18, 0.05, col);
+      part(E(dx * 1.3 + 0.03, -1.22, 0.1, 0.11), '#ffffff', null, null, LW * 0.6);
+      flat(E(dx * 1.3 + 0.06, -1.21, 0.05, 0.06), p.enemy ? p.eye : p.pupil);
+    }
+    mouth(p, 0.1, -0.55);
+  } else {
+    if (deco === 'ears' || deco === 'horns' || deco === 'cog' || deco === 'star') headDeco(deco, p, 0.02, -0.98, 1, u, t);
+    if (deco === 'lamp') headDeco('lamp', p, 0.02, -0.98, 1, u, t);
+    eyes(p, -0.02, -0.62);
+    mouth(p, 0.08, -0.42);
+  }
+  weapon(look.weapon, p, look, 0.4, -0.42, u, t);
+}
+
+function drawTall(p, look, u, t) {
+  const st = step(u, 0.06);
+  if (look.weapon === 'staff') {
+    const lean = swing(u) * 0.15;
+    C.save();
+    C.translate(0.44, 0);
+    C.rotate(lean);
+    part(RR(-0.035, -1.38, 0.07, 1.36, 0.03), '#6b4a2b');
+    const orb = look.head === 'bowl' ? 'rgba(200,245,255,0.7)' : p.glow;
+    glow(0, -1.45, 0.3, p.enemy ? p.glow : look.head === 'bowl' ? '#bff4ff' : p.glow, 0.6);
+    part(E(0, -1.45, 0.1, 0.1), orb, null, E(-0.03, -1.48, 0.03, 0.03), LW * 0.7);
+    C.restore();
+  }
+  part(RR(-0.2 + st, -0.2, 0.15, 0.2, 0.05), p.dark);
+  part(RR(0.05 - st, -0.2, 0.15, 0.2, 0.05), p.dark);
+  const robe = look.head === 'cap' ? p.second : p.main;
+  const robePath = () => {
+    C.moveTo(-0.38, -0.08);
+    C.quadraticCurveTo(-0.28, -0.6, -0.17, -0.82);
+    C.lineTo(0.17, -0.82);
+    C.quadraticCurveTo(0.28, -0.6, 0.38, -0.08);
+    C.quadraticCurveTo(0, -0.02, -0.38, -0.08);
+    C.closePath();
+  };
+  part(robePath, robe, E(0.36, -0.3, 0.25, 0.6), E(-0.18, -0.6, 0.05, 0.16));
+  part(RR(-0.27, -0.52, 0.54, 0.08, 0.04), look.head === 'cap' ? p.main : p.accent, null, null, LW * 0.7);
+  const skin = look.head === 'cap' ? p.second : p.skin;
+  if (look.head === 'hood') {
+    part(() => {
+      C.moveTo(-0.32, -0.78);
+      C.quadraticCurveTo(-0.36, -1.32, 0.0, -1.36);
+      C.quadraticCurveTo(0.36, -1.32, 0.32, -0.78);
+      C.closePath();
+    }, robe, E(0.3, -1.0, 0.2, 0.4), null);
+    part(E(0.02, -1.0, 0.2, 0.19), tone(skin).s, null, null, LW * 0.6);
+    eyes(p, -0.04, -1.0, 0.7);
+  } else {
+    part(E(0, -1.0, 0.25, 0.24), skin, E(0.22, -0.92, 0.16, 0.25), null);
+    eyes(p, -0.02, -0.98, 0.75);
+    if (look.head === 'cap') capShape(p, 0, -1.12, 0.62);
+    else if (look.head === 'horns') headDeco('horns', p, 0, -1.18, 0.7, u, t);
+    else if (look.head === 'bowl') {
+      flat(E(0, -1.02, 0.36, 0.36), 'rgba(200,240,255,0.25)');
+      C.beginPath();
+      C.arc(0, -1.02, 0.36, 0, TAU);
+      C.lineWidth = LW * 0.8;
+      C.strokeStyle = OUTLINE;
+      C.stroke();
+      C.beginPath();
+      C.arc(0, -1.02, 0.29, -2.5, -1.7);
+      C.strokeStyle = 'rgba(255,255,255,0.9)';
+      C.lineWidth = 0.04;
+      C.stroke();
+    } else if (look.head === 'goggles') {
+      part(RR(-0.27, -1.16, 0.54, 0.07, 0.03), p.dark, null, null, LW * 0.6);
+      for (const gx of [-0.06, 0.14]) part(E(gx, -1.13, 0.08, 0.08), p.accent, null, E(gx - 0.02, -1.15, 0.025, 0.025), LW * 0.6);
+    } else if (look.head === 'halo') {
+      glow(0, -1.34, 0.3, p.glow, 0.4);
+      C.beginPath();
+      C.ellipse(0, -1.34, 0.22, 0.07, 0, 0, TAU);
+      C.lineWidth = 0.05 + LW * 2;
+      C.strokeStyle = OUTLINE;
+      C.stroke();
+      C.lineWidth = 0.05;
+      C.strokeStyle = p.glow;
+      C.stroke();
+    }
+  }
+  // sleeve and hand
+  const hx = 0.3;
+  const hy = -0.56;
+  part(E(hx - 0.06, hy, 0.09, 0.08), robe);
+  if (look.weapon !== 'staff') weapon(look.weapon, p, look, hx + 0.04, hy, u, t);
+  part(E(hx + 0.02, hy, 0.06, 0.06), skin, null, null, LW * 0.6);
+}
+
+function drawBlock(p, look, u, t) {
+  const st = step(u, 0.06);
+  const sw = swing(u);
+  const col = bodyColor(look, p);
+  const dark = tone(col).s;
+  if (look.head === 'shell') {
+    part(E(-0.42, -1.22, 0.6, 0.64), p.second, E(-0.1, -1.0, 0.5, 0.6), E(-0.6, -1.5, 0.15, 0.08, -0.4));
+    C.beginPath();
+    for (let a = 0; a < 11; a += 0.25) C.lineTo(-0.42 + Math.cos(a) * a * 0.045, -1.22 + Math.sin(a) * a * 0.045);
+    C.strokeStyle = tone(p.second).s;
+    C.lineWidth = 0.04;
+    C.stroke();
+  }
+  part(RR(-0.4 + st, -0.42, 0.28, 0.42, 0.06), dark);
+  part(RR(0.12 - st, -0.42, 0.28, 0.42, 0.06), dark);
+  part(E(-0.66, -0.98, 0.22, 0.24), dark);
+  part(RR(-0.56, -1.38, 1.12, 1.02, 0.22), col, E(0.55, -0.8, 0.45, 0.7), E(-0.3, -1.2, 0.18, 0.1, -0.3));
   if (look.wood) {
-    for (let i = 0; i < 3; i++) line(ctx, -R * 0.6 + i * R * 0.5, -R * 1.9, -R * 0.7 + i * R * 0.5, -R * 0.7, darken(col, 0.25), R * 0.06);
+    C.strokeStyle = tone(col).s;
+    C.lineWidth = 0.05;
+    C.lineCap = 'round';
+    for (const x of [-0.3, -0.05, 0.22]) {
+      C.beginPath();
+      C.moveTo(x, -1.15);
+      C.quadraticCurveTo(x + 0.06, -0.85, x - 0.02, -0.5);
+      C.stroke();
+    }
+    part(() => {
+      C.moveTo(-0.58, -1.2);
+      for (let i = 0; i <= 8; i++) C.quadraticCurveTo(-0.58 + i * 0.145 - 0.07, -1.05 - (i % 2) * 0.1, -0.58 + i * 0.145, -1.2);
+      C.lineTo(0.58, -1.32);
+      C.quadraticCurveTo(0, -1.48, -0.58, -1.32);
+      C.closePath();
+    }, p.accent, null, null, LW * 0.8);
   }
   if (look.cracks) {
-    ctx.save();
-    ctx.shadowColor = '#ffb04a';
-    ctx.shadowBlur = R * 0.6;
-    ctx.beginPath();
-    ctx.moveTo(-R * 0.6, -R * 1.8);
-    ctx.lineTo(-R * 0.2, -R * 1.3);
-    ctx.lineTo(-R * 0.5, -R * 0.9);
-    ctx.moveTo(R * 0.3, -R * 1.9);
-    ctx.lineTo(R * 0.1, -R * 1.4);
-    ctx.lineTo(R * 0.5, -R * 1.0);
-    ctx.strokeStyle = '#ffcf5a';
-    ctx.lineWidth = R * 0.1;
-    ctx.stroke();
-    ctx.restore();
+    const pulse = 0.75 + Math.sin(t * 5) * 0.25;
+    glow(0, -0.9, 0.7, p.main, 0.3 * pulse);
+    C.beginPath();
+    C.moveTo(-0.35, -1.25);
+    C.lineTo(-0.12, -1.0);
+    C.lineTo(-0.3, -0.7);
+    C.moveTo(0.25, -1.3);
+    C.lineTo(0.08, -0.95);
+    C.lineTo(0.32, -0.62);
+    C.moveTo(-0.12, -1.0);
+    C.lineTo(0.08, -0.95);
+    C.lineCap = 'round';
+    C.lineJoin = 'round';
+    C.strokeStyle = p.main;
+    C.lineWidth = 0.08;
+    C.stroke();
+    C.strokeStyle = mix(p.second, '#ffffff', 0.4);
+    C.lineWidth = 0.03;
+    C.stroke();
   }
   if (look.metal) {
-    for (const [x, y] of [[-0.7, -1.8], [0.7, -1.8], [-0.7, -0.75], [0.7, -0.75]]) circle(ctx, x * R, y * R, R * 0.09, p.dark);
+    part(RR(-0.42, -1.25, 0.84, 0.32, 0.08), tone(col).l, null, null, LW * 0.7);
+    for (const [x, y] of [[-0.44, -1.3], [0.44, -1.3], [-0.44, -0.5], [0.44, -0.5]]) part(E(x, y, 0.045, 0.045), p.dark, null, null, LW * 0.5);
+    if (look.head === 'chimney') {
+      part(E(0.05, -0.75, 0.17, 0.17), p.second, null, null, LW * 0.7);
+      C.beginPath();
+      C.moveTo(0.05, -0.75);
+      C.lineTo(0.05 + Math.cos(t * 2) * 0.12, -0.75 + Math.sin(t * 2) * 0.12);
+      C.strokeStyle = OUTLINE;
+      C.lineWidth = 0.035;
+      C.stroke();
+    } else {
+      glow(0.05, -0.75, 0.3, p.glow, 0.5);
+      part(E(0.05, -0.75, 0.11, 0.11), p.accent, null, null, LW * 0.7);
+    }
   }
   if (look.rock) {
-    for (const [x, y, r] of [[-0.4, -1.6, 0.2], [0.3, -1.1, 0.15], [-0.2, -0.9, 0.12]]) circle(ctx, x * R, y * R, r * R, darken(col, 0.2));
+    for (const [x, y, r] of [[-0.3, -1.1, 0.14], [0.25, -0.75, 0.12], [-0.15, -0.6, 0.09], [0.3, -1.15, 0.08]]) part(E(x, y, r, r * 0.8), tone(col).s, null, null, LW * 0.6);
   }
-  const hx = R * 0.35;
-  const hy = -R * 2.15;
-  const hr = R * 0.48;
-  circle(ctx, hx, hy, hr, col);
-  eyes(ctx, hx + hr * 0.45, hy, hr * 0.27, p);
-  if (look.head !== 'shell') drawHead(ctx, look.head, hx, hy, hr, p, u, t);
+  // head
+  if (look.head === 'chimney') {
+    const k0 = t * 0.9;
+    for (let i = 0; i < 3; i++) {
+      const k = (k0 + i / 3) % 1;
+      flat(E(-0.28 - k * 0.3, -2.1 - k * 0.6, 0.08 + k * 0.16, 0.07 + k * 0.14), `rgba(240,240,240,${0.7 * (1 - k)})`);
+    }
+    part(RR(-0.38, -2.08, 0.16, 0.42, 0.03), p.dark);
+  }
+  part(RR(-0.22, -1.78, 0.46, 0.42, 0.1), col, E(0.25, -1.55, 0.16, 0.25), null);
+  if (look.head === 'lamp') headDeco('lamp', p, 0.0, -1.8, 0.62, u, t);
+  slits(p, -0.06, -1.6);
+  switch (look.head) {
+    case 'leaf':
+      part(E(0.12, -1.98, 0.08, 0.2, 0.5), p.accent, null, null, LW * 0.8);
+      part(E(-0.06, -1.94, 0.06, 0.14, -0.6), tone(p.accent).l, null, null, LW * 0.8);
+      break;
+    case 'horns':
+      headDeco('horns', p, 0.01, -1.78, 1.1, u, t);
+      break;
+    case 'spikes':
+      headDeco('spikes', p, 0.0, -1.8, 0.9, u, t);
+      for (let i = 0; i < 3; i++) part(POLY([-0.5 + i * 0.25, -1.36, -0.42 + i * 0.25, -1.62, -0.32 + i * 0.25, -1.36]), p.second, null, null, LW * 0.7);
+      break;
+    default:
+      break;
+  }
+  // front arm
   if (look.weapon === 'fists') {
-    circle(ctx, R * 1.0 + swingA * R * 0.7, -R * 1.1 - swingA * R * 0.2, R * 0.42, dark);
+    part(E(0.7 + sw * 0.25, -0.72 - sw * 0.15, 0.27, 0.27), dark, null, E(0.62 + sw * 0.25, -0.82 - sw * 0.15, 0.09, 0.06));
   } else {
-    circle(ctx, R * 0.9, -R * 1.15, R * 0.32, dark);
-    drawWeapon(ctx, look.weapon, R * 1.0, -R * 1.15, R, p, u, t);
+    part(E(0.62, -0.78, 0.2, 0.2), dark);
+    weapon(look.weapon, p, look, 0.78, -0.78, u, t, 1.1);
   }
 }
 
-function drawBird(ctx, R, p, look, u, t) {
-  const step = u.state === 'walk' ? Math.sin(u.walkPhase) * R * 0.35 : 0;
-  line(ctx, -R * 0.2, -R * 0.75, -R * 0.2 + step, -R * 0.05, '#e0a030', R * 0.1);
-  line(ctx, R * 0.25, -R * 0.75, R * 0.25 - step, -R * 0.05, '#e0a030', R * 0.1);
-  const bird = p.second;
-  ellipse(ctx, -R * 0.1, -R * 1.15, R * 1.15, R * 0.62, bird);
-  ctx.beginPath();
-  ctx.moveTo(-R * 1.1, -R * 1.2);
-  ctx.lineTo(-R * 1.7, -R * 1.5);
-  ctx.lineTo(-R * 1.6, -R * 1.0);
-  ctx.closePath();
-  ctx.fillStyle = darken(bird, 0.15);
-  ctx.fill();
-  const flap = Math.sin(t * 9) * 0.4;
-  ellipse(ctx, -R * 0.3, -R * 1.25, R * 0.7, R * 0.28, darken(bird, 0.2), -0.3 + flap);
-  circle(ctx, R * 0.95, -R * 1.55, R * 0.38, bird);
-  ctx.beginPath();
-  ctx.moveTo(R * 1.25, -R * 1.62);
-  ctx.lineTo(R * 1.7, -R * 1.5);
-  ctx.lineTo(R * 1.25, -R * 1.42);
-  ctx.closePath();
-  ctx.fillStyle = '#f0b030';
-  ctx.fill();
-  eyes(ctx, R * 1.05, -R * 1.62, R * 0.1, p, false);
+function drawBird(p, look, u, t) {
+  const st = step(u, 0.12);
+  const flap = Math.sin(t * 9) * 0.35;
+  for (const [x, d] of [[-0.18, st], [0.2, -st]]) {
+    limb(x, -0.7, x + d, -0.06, 0.06, '#e0a030');
+    part(E(x + d + 0.05, -0.04, 0.12, 0.05), '#e0a030', null, null, LW * 0.7);
+  }
+  part(POLY([-0.62, -1.05, -1.12, -1.32, -1.02, -0.98, -1.14, -0.82, -0.62, -0.88]), tone(p.main).s);
+  part(E(-0.05, -1.0, 0.72, 0.44), p.main, E(0.2, -0.75, 0.6, 0.3), E(-0.3, -1.25, 0.18, 0.07, -0.2));
+  flat(E(0.2, -0.86, 0.38, 0.2), alpha(p.second, 0.85));
   // rider
-  const rx = -R * 0.1;
-  const ry = -R * 1.95;
-  ellipse(ctx, rx, ry, R * 0.36, R * 0.42, p.main);
-  circle(ctx, rx + R * 0.05, ry - R * 0.55, R * 0.3, p.skin);
-  drawHead(ctx, 'ears', rx + R * 0.05, ry - R * 0.55, R * 0.3, p, u, t);
-  eyes(ctx, rx + R * 0.18, ry - R * 0.58, R * 0.08, p);
-  drawWeapon(ctx, look.weapon, rx + R * 0.3, ry - R * 0.1, R * 0.7, p, u, t);
+  const rx = -0.12;
+  const ry = -1.42;
+  part(E(rx, ry, 0.2, 0.22), p.accent, E(rx + 0.12, ry + 0.06, 0.14, 0.2), null);
+  part(E(rx + 0.04, ry - 0.3, 0.17, 0.16), p.skin, E(rx + 0.15, ry - 0.24, 0.1, 0.15), null);
+  headDeco('ears', p, rx + 0.04, ry - 0.46, 0.55, u, t);
+  eyes(p, rx + 0.01, ry - 0.32, 0.5);
+  weapon(look.weapon, p, look, rx + 0.18, ry - 0.06, u, t, 0.9);
+  // wing (over the rider's legs)
+  part(E(-0.22, -1.0, 0.46, 0.2, -0.25 + flap), tone(p.main).s, null, E(-0.3, -1.08, 0.2, 0.06, -0.25 + flap));
+  // head and beak
+  part(E(0.62, -1.38, 0.27, 0.25), p.main, E(0.78, -1.28, 0.16, 0.22), null);
+  part(POLY([0.82, -1.44, 1.12, -1.36, 0.82, -1.28]), '#f0b030', POLY([0.82, -1.36, 1.12, -1.36, 0.82, -1.28]), null);
+  eyes(p, 0.6, -1.44, 0.55);
 }
 
-function drawSerpent(ctx, R, p, look, u, t) {
-  const bob = Math.sin(t * 2.5 + u.id) * R * 0.15;
-  ellipse(ctx, 0, 0, R * 1.2, R * 0.2, 'rgba(0,0,0,0.15)');
-  ctx.save();
-  ctx.shadowColor = p.glow;
-  ctx.shadowBlur = R * 0.8;
+function drawSerpent(p, look, u, t) {
+  const bob = Math.sin(t * 2.5 + u.id) * 0.06;
+  flat(E(0, 0, 0.9, 0.12), 'rgba(0,0,0,0.18)');
   for (let k = 0; k < 7; k++) {
-    const x = -R * 1.7 + k * R * 0.45;
-    const y = -R * 1.3 + Math.sin(t * 3 + k * 0.9) * R * 0.28 + bob;
-    circle(ctx, x, y, R * (0.28 + k * 0.06), k % 2 ? p.main : p.dark);
+    const x = -1.2 + k * 0.3;
+    const y = -0.95 + Math.sin(t * 3 + k * 0.9) * 0.18 + bob;
+    const r = 0.17 + k * 0.035;
+    part(E(x, y, r, r), k % 2 ? p.main : tone(p.main).s, null, E(x - r * 0.3, y - r * 0.4, r * 0.35, r * 0.2), LW * 0.85);
   }
-  ctx.restore();
-  const hx = R * 1.35;
-  const hy = -R * 1.45 + Math.sin(t * 3 + 7 * 0.9) * R * 0.2 + bob;
-  ellipse(ctx, hx, hy, R * 0.75, R * 0.55, p.main);
+  const hx = 0.95;
+  const hy = -1.05 + Math.sin(t * 3 + 6.3) * 0.12 + bob;
   const s = swing(u);
-  ctx.beginPath();
-  ctx.moveTo(hx + R * 0.3, hy + R * 0.1);
-  ctx.lineTo(hx + R * 0.95, hy + R * 0.05 + s * R * 0.35);
-  ctx.lineTo(hx + R * 0.3, hy + R * 0.35);
-  ctx.closePath();
-  ctx.fillStyle = p.dark;
-  ctx.fill();
-  eyes(ctx, hx + R * 0.35, hy - R * 0.2, R * 0.13, p, false);
-  drawHead(ctx, 'star', hx - R * 0.1, hy - R * 0.1, R * 0.45, p, u, t);
-}
-
-function drawBeetle(ctx, R, p, look, u, t) {
-  const step = u.state === 'walk' ? Math.sin(u.walkPhase * 1.5) * R * 0.2 : 0;
+  part(() => {
+    C.moveTo(hx + 0.18, hy + 0.05);
+    C.lineTo(hx + 0.62, hy + 0.08 + s * 0.22);
+    C.lineTo(hx + 0.16, hy + 0.26);
+    C.closePath();
+  }, p.dark, null, null);
+  part(E(hx, hy - 0.04, 0.48, 0.32), p.main, E(hx + 0.2, hy + 0.12, 0.4, 0.2), E(hx - 0.15, hy - 0.22, 0.14, 0.05));
+  headDeco('star', p, hx - 0.18, hy - 0.26, 1.1, u, t);
+  eyes(p, hx + 0.08, hy - 0.08, 0.6);
   for (let i = 0; i < 3; i++) {
-    const x = -R * 0.6 + i * R * 0.6;
-    line(ctx, x, -R * 0.4, x + (i % 2 ? step : -step) - R * 0.2, -R * 0.02, p.dark, R * 0.1);
+    const k = (t * 0.7 + i / 3) % 1;
+    flat(starPath(-1.3 - k * 0.4, -1.0 + Math.sin(i * 2 + t) * 0.3, 0.06 * (1 - k), 4, 0.4), alpha(p.glow, 1 - k));
   }
-  ctx.beginPath();
-  ctx.ellipse(0, -R * 0.45, R * 1.1, R * 0.8, 0, Math.PI, TAU);
-  ctx.closePath();
-  ctx.fillStyle = p.main;
-  ctx.fill();
-  line(ctx, 0, -R * 1.2, 0, -R * 0.45, darken(p.main, 0.35), R * 0.06);
-  ctx.save();
-  ctx.shadowColor = p.glow;
-  ctx.shadowBlur = R * 0.8;
-  circle(ctx, -R * 0.45, -R * 0.8, R * 0.13, p.accent);
-  circle(ctx, R * 0.4, -R * 0.75, R * 0.11, p.accent);
-  ctx.restore();
-  circle(ctx, R * 1.0, -R * 0.5, R * 0.38, p.dark);
-  drawHead(ctx, 'antenna', R * 1.0, -R * 0.5, R * 0.38, p, u, t);
-  eyes(ctx, R * 1.15, -R * 0.55, R * 0.1, p, false);
 }
 
-function drawBat(ctx, R, p, look, u, t) {
-  const fy = -R * 2.1 + Math.sin(t * 6 + u.id) * R * 0.2;
-  ellipse(ctx, 0, 0, R * 0.7, R * 0.15, 'rgba(0,0,0,0.15)');
-  const flap = Math.sin(t * 14 + u.id);
-  for (const sgn of [-1, 1]) {
-    ctx.beginPath();
-    ctx.moveTo(0, fy);
-    ctx.lineTo(sgn * R * 0.4, fy - R * 0.9 * flap);
-    ctx.lineTo(sgn * R * 1.5, fy - R * 0.5 * flap);
-    ctx.lineTo(sgn * R * 1.1, fy + R * 0.2);
-    ctx.closePath();
-    ctx.fillStyle = darken(p.main, 0.2);
-    ctx.fill();
+function drawBeetle(p, look, u, t) {
+  const st = step(u, 0.12);
+  for (let i = 0; i < 3; i++) {
+    const x = -0.35 + i * 0.35;
+    const d = i % 2 ? st : -st;
+    limb(x, -0.25, x + d - 0.12, -0.02, 0.04, p.dark);
   }
-  circle(ctx, 0, fy, R * 0.6, p.main);
-  ctx.beginPath();
-  ctx.moveTo(-R * 0.4, fy - R * 0.4);
-  ctx.lineTo(-R * 0.25, fy - R * 0.95);
-  ctx.lineTo(-R * 0.05, fy - R * 0.5);
-  ctx.moveTo(R * 0.1, fy - R * 0.5);
-  ctx.lineTo(R * 0.3, fy - R * 0.95);
-  ctx.lineTo(R * 0.45, fy - R * 0.4);
-  ctx.fillStyle = p.main;
-  ctx.fill();
-  eyes(ctx, R * 0.3, fy - R * 0.1, R * 0.12, p);
+  part(() => {
+    C.ellipse(0, -0.3, 0.62, 0.48, 0, Math.PI, TAU);
+    C.closePath();
+  }, p.main, E(0.25, -0.35, 0.45, 0.3), E(-0.25, -0.6, 0.14, 0.06, -0.3));
+  C.beginPath();
+  C.moveTo(-0.02, -0.78);
+  C.lineTo(-0.02, -0.32);
+  C.strokeStyle = OUTLINE;
+  C.lineWidth = LW * 0.8;
+  C.stroke();
+  for (const [x, y, r] of [[-0.28, -0.52, 0.07], [0.22, -0.48, 0.06], [-0.1, -0.62, 0.05]]) {
+    glow(x, y, r * 3, p.glow, 0.5);
+    part(E(x, y, r, r), p.accent, null, null, LW * 0.5);
+  }
+  part(E(0.62, -0.3, 0.22, 0.2), p.dark, E(0.7, -0.22, 0.14, 0.14), null);
+  headDeco('antenna', p, 0.62, -0.46, 1, u, t);
+  eyes(p, 0.6, -0.33, 0.5);
+}
+
+function drawBat(p, look, u, t) {
+  const fy = -1.5 + Math.sin(t * 6 + u.id) * 0.12;
+  flat(E(0, 0, 0.45, 0.1), 'rgba(0,0,0,0.16)');
+  const flap = Math.sin(t * 14 + u.id);
+  for (const sg of [-1, 1]) {
+    part(() => {
+      C.moveTo(0, fy);
+      C.lineTo(sg * 0.3, fy - 0.55 * flap);
+      C.lineTo(sg * 0.95, fy - 0.32 * flap);
+      C.quadraticCurveTo(sg * 0.7, fy + 0.05, sg * 0.75, fy + 0.18);
+      C.quadraticCurveTo(sg * 0.4, fy + 0.05, 0, fy + 0.15);
+      C.closePath();
+    }, tone(p.main).s, null, null);
+  }
+  part(POLY([-0.26, fy - 0.26, -0.18, fy - 0.62, -0.04, fy - 0.32]), p.main);
+  part(POLY([0.06, fy - 0.32, 0.2, fy - 0.62, 0.28, fy - 0.26]), p.main);
+  part(E(0, fy, 0.36, 0.34), p.main, E(0.18, fy + 0.12, 0.25, 0.25), E(-0.12, fy - 0.15, 0.08, 0.05));
+  eyes(p, -0.06, fy - 0.04, 0.75);
+  part(POLY([0.02, fy + 0.14, 0.06, fy + 0.24, 0.1, fy + 0.14]), '#ffffff', null, null, LW * 0.5);
 }
 
 const BODIES = { round: drawRound, tall: drawTall, block: drawBlock, bird: drawBird, serpent: drawSerpent, beetle: drawBeetle, bat: drawBat };
 
-// Draw a unit at screen position (x, y) = its feet. `s` = world to screen scale.
+// Draw a unit at screen position (x, y) = its feet. `s` = world-to-screen scale.
 export function drawUnit(ctx, u, x, y, s, t) {
   const def = u.def;
   const look = def.look;
+  const body = BODIES[look.body] ? look.body : 'round';
   const p = paletteFor(def, u.flash > 0);
   const R = u.radius * DRAW_SCALE;
   const face = u.side === 0 ? 1 : -1;
   let k = s;
   if (u.age < 0.18) k *= 0.4 + (u.age / 0.18) * 0.6;
   if (u.pop > 0) k *= 1 + Math.sin(((0.45 - u.pop) / 0.45) * Math.PI) * 0.28;
+  const bs = BODY_SCALE[body];
+  const px = R * k * bs; // screen pixels per design unit
+  C = ctx;
+  LW = Math.max(0.035, Math.min(0.1, 2.1 / Math.max(1, px)));
   ctx.save();
   ctx.translate(x, y);
-  ctx.scale(face * k, k);
-  if (look.body !== 'serpent' && look.body !== 'bat') ellipse(ctx, 0, 0, R * 1.05, R * 0.22, 'rgba(0,0,0,0.22)');
+  ctx.scale(face * px, px);
+  if (body !== 'serpent' && body !== 'bat') {
+    if (u.tier > 1) {
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 0.75, 0.2, 0, 0, TAU);
+      ctx.lineWidth = 0.08;
+      ctx.strokeStyle = alpha(u.side === 0 ? '#ffd23f' : '#ff6a8a', 0.8);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.ellipse(0, 0, body === 'block' || body === 'bird' ? 0.72 : 0.58, 0.13, 0, 0, TAU);
+    ctx.fillStyle = 'rgba(30,20,10,0.25)';
+    ctx.fill();
+  }
   const walking = u.state === 'walk';
-  const bob = walking ? Math.abs(Math.sin(u.walkPhase)) * R * 0.1 : 0;
-  const lunge = u.atkAnim > 0 && def.role !== 'ranged' ? Math.sin(((0.22 - u.atkAnim) / 0.22) * Math.PI) * R * 0.35 : 0;
+  const bob = walking ? Math.abs(Math.sin(u.walkPhase)) * 0.06 : Math.sin(t * 2.2 + u.id) * 0.012;
+  const lunge = u.atkAnim > 0 && def.role !== 'ranged' ? Math.sin(((0.22 - u.atkAnim) / 0.22) * Math.PI) * 0.18 : 0;
   ctx.translate(lunge, -bob);
-  (BODIES[look.body] || drawRound)(ctx, R, p, look, u, t);
+  BODIES[body](p, look, u, t);
   ctx.restore();
 }
 
 // Height of the drawn unit above its feet, in screen pixels (for bars and stars).
 export function unitTop(u, s) {
-  const R = u.radius * DRAW_SCALE;
-  const mult = { round: 2.4, tall: 3.2, block: 2.75, bird: 2.9, serpent: 2.4, beetle: 1.6, bat: 3.0 }[u.def.look.body] || 2.4;
-  return R * mult * s;
+  const body = BODIES[u.def.look.body] ? u.def.look.body : 'round';
+  return u.radius * DRAW_SCALE * BODY_SCALE[body] * TOP[body] * s;
 }
 
 // Draw a unit standing still, centred in a canvas element (for menus).
@@ -612,8 +797,27 @@ export function drawPortrait(canvas, def, opts = {}) {
   ctx.clearRect(0, 0, w, h);
   const fake = { def, side: opts.side ?? 0, tier: 1, radius: def.radius, state: 'idle', walkPhase: 0, atkAnim: 0, flash: 0, pop: 0, rooted: 0, age: 1, id: 1 };
   const top = unitTop(fake, 1);
-  const s = Math.min((h * 0.78) / top, (w * 0.55) / (def.radius * DRAW_SCALE * 2.2));
-  drawUnit(ctx, fake, w / 2, h * 0.9, s, opts.t ?? 0.4);
+  const body = BODIES[def.look.body] ? def.look.body : 'round';
+  const wide = def.radius * DRAW_SCALE * BODY_SCALE[body] * (body === 'serpent' || body === 'bird' ? 2.4 : body === 'block' ? 1.9 : 1.6);
+  const s = Math.min((h * 0.8) / top, (w * 0.86) / wide);
+  drawUnit(ctx, fake, w / 2 - (body === 'serpent' ? 0.15 * wide * s : 0), h * 0.92, s, opts.t ?? 0.4);
 }
 
-export { star as drawStar, circle as drawCircle, ellipse as drawEllipse, rrect as drawRoundRect, line as drawLine, alpha };
+// Outlined star, used for tier badges and effects (screen space).
+export function drawStar(ctx, x, y, r, fill) {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const rad = i % 2 ? r * 0.45 : r;
+    const a = -Math.PI / 2 + (i * Math.PI) / 5;
+    ctx.lineTo(x + Math.cos(a) * rad, y + Math.sin(a) * rad);
+  }
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.lineWidth = Math.max(1.5, r * 0.28);
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = OUTLINE;
+  ctx.stroke();
+}
+
+export { alpha };

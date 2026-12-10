@@ -38,14 +38,15 @@ export function buyMana(state) {
 }
 
 export function buyKeep(state) {
-  if (!spend(state, keepUpgradeCost(state.realm, state.up.keepLv))) return false;
-  state.up.keepLv += 1;
+  if (!spend(state, keepUpgradeCost(state.realm, state.keepLv))) return false;
+  state.keepLv += 1;
   return true;
 }
 
 export const canPortal = (state) => state.gold >= portalCost(state.realm);
 
-// Move to the next realm (or the next cycle after the last realm). Gold, upgrades and stage reset.
+// Move to the next realm (or the next cycle after the last realm). Gold, unit/mana upgrades and stage
+// reset; Keep Walls, cards and skills stay.
 export function doPortal(state) {
   if (!canPortal(state)) return null;
   const rewards = portalRewards(state.realm);

@@ -50,7 +50,7 @@ export function cardMults(state) {
 export function powerSummary(state) {
   const m = cardMults(state);
   const cb = playerCycleBonus(state.cycle);
-  return { dmg: m.unitDmg * cb, hp: m.unitHp * cb, keep: m.keepHp * cb, gold: m.gold, mana: m.mana, merge: m.merge };
+  return { dmg: m.unitDmg * cb, hp: m.unitHp * cb, keep: m.keepHp, gold: m.gold, mana: m.mana, merge: m.merge };
 }
 
 export const unitUpgradeCost = (r, i, lv) => Math.round(B.costs.unitLevel[i] * costScale(r) * B.costs.unitLevelGrowth ** (lv - 1));
@@ -120,12 +120,14 @@ export function enemyRoster(r, s, c) {
   );
 }
 
-export function playerKeepHp(state) {
-  const m = cardMults(state);
-  return B.keep.playerHp * realmStat(state.realm) * B.keep.playerPerLevel ** (state.up.keepLv - 1) * playerCycleBonus(state.cycle) * m.keepHp;
-}
+// Your keep's health comes only from Keep Walls (and keep cards). Realms and cycles never raise it.
+export const keepHpAt = (lv, cardMult = 1) => B.keep.playerHp * B.keep.playerPerLevel ** (lv - 1) * cardMult;
+export const playerKeepHp = (state) => keepHpAt(state.keepLv, cardMults(state).keepHp);
 
-export const enemyKeepHp = (r, s, c) => B.keep.enemyHp * realmStat(r) * enemyDifficulty(r, s, c);
+// Keeps live outside the realm number inflation: unit damage against a keep is scaled back by
+// keepScale, so a keep's health means the same thing in every realm.
+export const keepScale = (r) => 1 / realmStat(r);
+export const enemyKeepHp = (r, s, c) => B.keep.enemyHp * enemyDifficulty(r, s, c);
 
 export function wavePlan(stage) {
   const W = B.waves;
@@ -174,6 +176,7 @@ export function campaignBattleOpts(state, seed) {
       keepHp: enemyKeepHp(r, s, c),
       merge: c >= B.merge.enemyFromCycle,
     },
+    keepScale: keepScale(r),
     waves: wavePlan(s),
     gold: { mult: m.gold, keepTotal: B.gold.keepTotal * gs, winBonus: B.gold.winBonus * gs },
     skills: equippedSkills(state),
@@ -207,7 +210,7 @@ export function dungeonBattleOpts(state, seed, stage = state.dungeon.stage) {
       manaStart: D.mana.start,
       manaMax: D.mana.max,
       regen: D.mana.regen * m.mana,
-      keepHp: D.keepHp * m.keepHp * 1.08 ** (stage - 1),
+      keepHp: D.keepHp * m.keepHp,
       mergeOn: state.settings.mergeOn,
       mergeBonus: m.merge,
     },

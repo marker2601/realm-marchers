@@ -3,6 +3,12 @@
 // iOS build: set globalThis.RealmAds = { showRewarded(placement) => Promise<boolean> } from native code
 // (for example with @capacitor-community/admob) and the game uses it with no other changes. See docs/IOS.md.
 import { h, modal } from '../ui/ui.js';
+import { isNativeApp } from './native.js';
+
+const hasProvider = () => !!(globalThis.RealmAds && typeof globalThis.RealmAds.showRewarded === 'function');
+
+// The App Store build shows no ad buttons until a real ad provider is wired in (Apple rejects placeholder ads).
+export const adsAvailable = () => hasProvider() || !isNativeApp();
 
 export async function showRewarded(placement) {
   const native = globalThis.RealmAds;

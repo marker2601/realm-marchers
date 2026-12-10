@@ -4,10 +4,10 @@ import { SKILLS } from '../config/skills.js';
 import { REALMS } from '../config/realms.js';
 
 export const SAVE_KEY = 'realm-marchers-save';
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
 
 export function defaultUpgrades() {
-  return { unitLv: [1, 1, 1], unlocked: [true, false, false], manaLv: 1, keepLv: 1 };
+  return { unitLv: [1, 1, 1], unlocked: [true, false, false], manaLv: 1 };
 }
 
 export function defaultState() {
@@ -21,6 +21,7 @@ export function defaultState() {
     crystals: B.start.crystals,
     scrolls: B.start.scrolls,
     up: defaultUpgrades(),
+    keepLv: 1, // Keep Walls: the only thing that raises your keep's health. Kept through Portals.
     cards: {},
     skills: {},
     loadout: [null, null, null],
@@ -62,7 +63,10 @@ function clone(x) {
 const int = (n, min, max = Infinity) => Math.min(max, Math.max(min, Math.floor(n)));
 
 export function migrate(raw) {
-  const s = fill(defaultState(), raw && typeof raw === 'object' ? raw : null);
+  const obj = raw && typeof raw === 'object' ? raw : null;
+  const s = fill(defaultState(), obj);
+  // v1 saves kept Keep Walls inside the per-realm upgrades
+  if (obj && obj.keepLv === undefined && obj.up && Number.isFinite(obj.up.keepLv)) s.keepLv = obj.up.keepLv;
   s.v = SAVE_VERSION;
   s.realm = int(s.realm, 0, REALMS.length - 1);
   s.cycle = int(s.cycle, 1);
@@ -73,7 +77,7 @@ export function migrate(raw) {
   s.up.unitLv = s.up.unitLv.map((l) => int(l, 1));
   s.up.unlocked[0] = true;
   s.up.manaLv = int(s.up.manaLv, 1);
-  s.up.keepLv = int(s.up.keepLv, 1);
+  s.keepLv = int(s.keepLv, 1);
 
   const cards = {};
   for (const c of CARDS) {

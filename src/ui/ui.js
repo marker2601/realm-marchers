@@ -28,6 +28,7 @@ function append(el, children) {
 
 // Inline SVG icons (constant markup).
 export const ICON = {
+  trophy: '<svg viewBox="0 0 24 24"><path d="M7 4h10v4a5 5 0 01-10 0z" fill="#ffd23f"/><path d="M7 5H4v2a3 3 0 003 3M17 5h3v2a3 3 0 01-3 3" stroke="#ffd23f" stroke-width="1.8" fill="none"/><path d="M10.5 13h3v3h-3zM8 17h8v3H8z" fill="#f0a22a"/></svg>',
   gold: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#f5b72d"/><circle cx="12" cy="12" r="7" fill="#ffd45e"/><path d="M12 7v10M9.5 9.5h4a1.5 1.5 0 010 3h-3a1.5 1.5 0 000 3h4" stroke="#b77d12" stroke-width="1.8" fill="none" stroke-linecap="round"/></svg>',
   crystal: '<svg viewBox="0 0 24 24"><path d="M12 2l7 7-7 13L5 9z" fill="#6fd8ff"/><path d="M12 2l7 7H5z" fill="#b6f0ff"/><path d="M12 22L5 9h14z" fill="#2fa8e0" opacity=".55"/></svg>',
   scroll: '<svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="16" rx="2" fill="#f2deb0"/><rect x="3" y="3" width="18" height="4" rx="2" fill="#c99a52"/><rect x="3" y="17" width="18" height="4" rx="2" fill="#c99a52"/><path d="M8 10h8M8 13h6" stroke="#9a7440" stroke-width="1.5"/></svg>',

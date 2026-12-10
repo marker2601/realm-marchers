@@ -1,8 +1,9 @@
 // Pure formulas: stats, costs, rewards and battle setup. No DOM access.
 import { BALANCE as B } from '../config/balance.js';
 import { REALMS, CAVERN } from '../config/realms.js';
-import { CARDS } from '../config/cards.js';
+import { CARDS, RARITIES, RARITY_ORDER } from '../config/cards.js';
 import { SKILLS } from '../config/skills.js';
+import { GEAR, GEAR_ODDS } from '../config/gear.js';
 
 export const realmStat = (r) => B.realmPower ** r;
 export const costScale = (r) => B.costs.realmScale ** r;
@@ -11,9 +12,27 @@ export const enemyDifficulty = (r, s, c) => B.stageStat ** (s - 1) * B.cycleEnem
 export const playerCycleBonus = (c) => B.cyclePlayer ** (c - 1);
 export const progressIndex = (state) => (state.cycle - 1) * REALMS.length + state.realm;
 
+// Cards and skills that can currently drop, by how far you have climbed.
+export const cardPool = (state) => CARDS.filter((c) => (c.unlockAt ?? 0) <= progressIndex(state));
+export const skillPool = (state) => Object.keys(SKILLS).filter((id) => (SKILLS[id].unlockAt ?? 0) <= progressIndex(state));
+
+// Draw chances for the current pool: rarities with nothing unlocked yet are skipped and the rest scaled up.
+export function cardOdds(state) {
+  const pool = cardPool(state);
+  const live = RARITY_ORDER.filter((r) => pool.some((c) => c.rarity === r));
+  const total = live.reduce((a, r) => a + RARITIES[r].odds, 0);
+  return RARITY_ORDER.map((r) => {
+    const n = pool.filter((c) => c.rarity === r).length;
+    const chance = n ? RARITIES[r].odds / total : 0;
+    return { rarity: r, chance, count: n, each: n ? chance / n : 0 };
+  });
+}
+
 export function isUnlocked(state, feature) {
   const p = progressIndex(state);
   if (feature === 'cards') return p >= B.unlocks.cards;
+  if (feature === 'gear') return p >= B.unlocks.gear;
+  if (feature === 'events') return p >= B.unlocks.events;
   if (feature === 'dungeon') return p >= B.unlocks.dungeon;
   if (feature === 'skills') return p >= B.unlocks.skillSlots[0];
   return true;
@@ -42,8 +61,26 @@ export function cardMults(state) {
     if (!own) continue;
     for (const [stat, per] of Object.entries(card.bonus)) m[stat] *= 1 + per * own.lv;
   }
+  for (const id of Object.values(state.gear?.equipped || {})) {
+    const def = id && GEAR.find((g) => g.id === id);
+    const own = def && state.gear.items[id];
+    if (own) for (const [stat, per] of Object.entries(def.bonus)) m[stat] *= 1 + per * own.lv;
+  }
   if (state.shop.goldCharm) m.gold *= B.shop.goldCharm.mult;
   return m;
+}
+
+export const gearPool = (state) => GEAR.filter((g) => (g.unlockAt ?? 0) <= progressIndex(state));
+
+export function gearOdds(state) {
+  const pool = gearPool(state);
+  const live = Object.keys(GEAR_ODDS).filter((r) => pool.some((g) => g.rarity === r));
+  const total = live.reduce((a, r) => a + GEAR_ODDS[r], 0);
+  return Object.keys(GEAR_ODDS).map((r) => {
+    const n = pool.filter((g) => g.rarity === r).length;
+    const chance = n ? GEAR_ODDS[r] / total : 0;
+    return { rarity: r, chance, count: n, each: n ? chance / n : 0 };
+  });
 }
 
 // Account-wide multipliers shown on the Upgrades screen.
@@ -57,7 +94,9 @@ export const unitUpgradeCost = (r, i, lv) => Math.round(B.costs.unitLevel[i] * c
 export const unlockCost = (r, i) => Math.round(B.costs.unlock[i] * costScale(r));
 export const manaUpgradeCost = (r, lv) => Math.round(B.costs.manaLevel * costScale(r) * B.costs.manaGrowth ** (lv - 1));
 export const keepUpgradeCost = (r, lv) => Math.round(B.costs.keepLevel * costScale(r) * B.costs.keepGrowth ** (lv - 1));
-export const portalCost = (r) => Math.round(B.costs.portal * costScale(r));
+export const LEVELS = B.levels.perRealm;
+export const levelStars = (keepLeft) => (keepLeft >= 0.8 ? 3 : keepLeft >= 0.5 ? 2 : 1);
+export const starKey = (state, level) => `${state.cycle}-${state.realm}-${level}`;
 export const manaRegen = (lv) => B.mana.regen + B.mana.regenPerLevel * (lv - 1);
 
 export function portalRewards(r) {
@@ -67,11 +106,11 @@ export function portalRewards(r) {
   };
 }
 
-export function winGold(state) {
-  return B.gold.winBonus * goldScale(state.realm, state.stage, state.cycle) * cardMults(state).gold;
+export function winGold(state, level = state.stage) {
+  return B.gold.winBonus * goldScale(state.realm, level, state.cycle) * cardMults(state).gold;
 }
 
-function rosterEntry(u, role, statMult, extra) {
+export function rosterEntry(u, role, statMult, extra) {
   const R = B.roles[role];
   return {
     key: u.id,
@@ -131,7 +170,7 @@ export const enemyKeepHp = (r, s, c) => B.keep.enemyHp * enemyDifficulty(r, s, c
 
 export function wavePlan(stage) {
   const W = B.waves;
-  const total = Math.min(W.maxWaves, W.minWaves + Math.floor((stage - 1) / W.stagesPerExtraWave));
+  const total = W.wavesByLevel[Math.min(stage, W.wavesByLevel.length) - 1];
   const roles = [0];
   if (stage >= W.rangedFromStage) roles.push(1);
   if (stage >= W.heavyFromStage) roles.push(2);
@@ -144,6 +183,7 @@ export function wavePlan(stage) {
     roles,
     weights: [W.weights.melee, W.weights.ranged, W.weights.heavy],
     trickleEvery: Math.max(W.trickleMin, W.trickleEvery * W.trickleStageFactor ** (stage - 1)),
+    guardian: stage >= LEVELS ? W.guardianTier : 0,
   };
 }
 
@@ -154,14 +194,16 @@ export function equippedSkills(state) {
     .filter(Boolean);
 }
 
-export function campaignBattleOpts(state, seed) {
+export function campaignBattleOpts(state, seed, level = state.stage) {
   const m = cardMults(state);
-  const { realm: r, stage: s, cycle: c } = state;
+  const { realm: r, cycle: c } = state;
+  const s = Math.max(1, Math.min(LEVELS, level));
   const gs = goldScale(r, s, c);
   return {
     mode: 'campaign',
     seed,
     scene: r,
+    stage: s,
     player: {
       roster: playerRoster(state),
       manaStart: B.mana.start,

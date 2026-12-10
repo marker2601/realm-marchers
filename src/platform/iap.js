@@ -1,9 +1,12 @@
-// In-app purchase adapter. The game only calls purchase(); it resolves true when the item should be granted.
+// In-app purchase adapter. The game calls purchase(), restore() and priceOf(); nothing else knows about stores.
 // Browser build: a demo confirmation, no money moves.
-// iOS build: set globalThis.RealmStore = { purchase(productId) => Promise<boolean> } from native code
-// (StoreKit via a Capacitor purchase plugin) and the game uses it with no other changes. See docs/IOS.md.
+// iOS build: native code sets globalThis.RealmStore = {
+//   purchase(productId) => Promise<boolean>, restore() => Promise<string[]>, prices?() => Promise<{ [id]: '$0.99' }>
+// } (see src/platform/native-store.js) and the game uses it with no other changes.
 import { h, modal } from '../ui/ui.js';
 import { isNativeApp } from './native.js';
+
+const localPrices = {};
 
 export function isDemoStore() {
   return !(globalThis.RealmStore && typeof globalThis.RealmStore.purchase === 'function');
@@ -11,6 +14,18 @@ export function isDemoStore() {
 
 // The App Store build hides purchases until StoreKit is wired in (Apple rejects demo purchase flows).
 export const storeAvailable = () => !isDemoStore() || !isNativeApp();
+
+// Price to show: the store's localized price when known, otherwise the default from balance.js.
+export const priceOf = (id, fallback) => localPrices[id] || fallback;
+
+export async function loadPrices() {
+  try {
+    const p = await globalThis.RealmStore?.prices?.();
+    if (p && typeof p === 'object') Object.assign(localPrices, p);
+  } catch {
+    // keep the defaults
+  }
+}
 
 export async function purchase(productId, label, price) {
   if (!isDemoStore()) {
@@ -36,4 +51,15 @@ export async function purchase(productId, label, price) {
       ],
     });
   });
+}
+
+// Product IDs the player already owns (forever items), for "Restore purchases".
+export async function restore() {
+  if (isDemoStore()) return [];
+  try {
+    const ids = await globalThis.RealmStore.restore?.();
+    return Array.isArray(ids) ? ids : [];
+  } catch {
+    return [];
+  }
 }

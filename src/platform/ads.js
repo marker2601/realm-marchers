@@ -6,11 +6,18 @@ import { h, modal } from '../ui/ui.js';
 import { isNativeApp } from './native.js';
 
 const hasProvider = () => !!(globalThis.RealmAds && typeof globalThis.RealmAds.showRewarded === 'function');
+let adFree = false;
+
+// After buying "Ad-free rewards", every ad reward is granted at once with no video.
+export function setAdFree(on) {
+  adFree = !!on;
+}
 
 // The App Store build shows no ad buttons until a real ad provider is wired in (Apple rejects placeholder ads).
-export const adsAvailable = () => hasProvider() || !isNativeApp();
+export const adsAvailable = () => adFree || hasProvider() || !isNativeApp();
 
 export async function showRewarded(placement) {
+  if (adFree) return true;
   const native = globalThis.RealmAds;
   if (native && typeof native.showRewarded === 'function') {
     try {

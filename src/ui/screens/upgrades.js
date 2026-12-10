@@ -2,7 +2,7 @@ import { BALANCE as B } from '../../config/balance.js';
 import { REALMS, ROLE_LABEL } from '../../config/realms.js';
 import { fmt, mult } from '../../core/format.js';
 import {
-  playerRoster, unitUpgradeCost, unlockCost, manaUpgradeCost, keepUpgradeCost, portalCost, portalRewards,
+  playerRoster, unitUpgradeCost, unlockCost, manaUpgradeCost, keepUpgradeCost, portalRewards, LEVELS,
   manaRegen, playerKeepHp, powerSummary, cardMults,
 } from '../../core/economy.js';
 import { buyUnitLevel, unlockUnit, buyMana, buyKeep, doPortal, canPortal } from '../../core/actions.js';
@@ -77,7 +77,6 @@ export function renderUpgrades(el, app) {
     ),
   );
 
-  const pc = portalCost(s.realm);
   const rw = portalRewards(s.realm);
   const nextName = s.realm < REALMS.length - 1 ? REALMS[s.realm + 1].name : `Cycle ${s.cycle + 1} · ${REALMS[0].name}`;
   const portal = h(
@@ -97,14 +96,13 @@ export function renderUpgrades(el, app) {
           onClick: () => {
             if (!canPortal(s)) {
               sfx('error');
-              toast(`Need ${fmt(pc)} gold`);
+              toast(`Beat Level ${LEVELS} of ${REALMS[s.realm].name} first`);
               return;
             }
             confirmPortal(app, nextName, rw);
           },
         },
-        'Open Portal',
-        h('span', { class: 'cost' }, icon('gold'), fmt(pc)),
+        canPortal(s) ? 'Open Portal' : `Beat Level ${LEVELS} to open`,
       ),
     ),
   );
@@ -155,6 +153,8 @@ function confirmPortal(app, nextName, rw) {
               h('p', null, res.newCycle ? 'The realms start over, tougher than before. Your permanent bonus grows too.' : REALMS[app.state.realm].tagline + '.'),
               h('p', { class: 'big-reward' }, icon('scroll'), `+${res.scrolls}`, ' ', icon('crystal'), `+${res.crystals}`),
               app.state.loadout.some(Boolean) || app.state.scrolls < B.skills.pull1 ? null : h('p', null, 'You can now draw skills in the Skills tab.'),
+              res.newCards.length ? h('p', null, h('strong', null, 'New cards can drop: '), res.newCards.join(', ')) : null,
+              res.newSkills.length ? h('p', null, h('strong', null, 'New skills can drop: '), res.newSkills.join(', ')) : null,
             ),
             buttons: [{ label: 'Onward', kind: 'primary' }],
           });

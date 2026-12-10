@@ -11,6 +11,9 @@ export const FIXED_DT = 1 / 60;
 export function createBattle(o) {
   return {
     mode: o.mode,
+    eventType: o.eventType ?? null,
+    timeWin: !!o.timeWin,
+    dealt: 0,
     scene: o.scene,
     stage: o.stage ?? null,
     t: 0,
@@ -107,10 +110,19 @@ export function spawnPlayerUnit(b, idx) {
   return true;
 }
 
-function spawnEnemyUnit(b, idx) {
+function spawnEnemyUnit(b, idx, tier = 1, guardian = false) {
   const x = b.hasEnemyKeep ? W.enemySpawnX : W.dungeonSpawnX;
   const u = makeUnit(b, 1, idx, x);
-  emit(b, { type: 'spawn', side: 1, id: u.id, x });
+  if (tier > 1) {
+    const mult = M.tierMult[tier - 1];
+    u.tier = tier;
+    u.count = 2 ** (tier - 1);
+    u.maxHp = u.hp = u.def.hp * mult;
+    u.dmg = u.def.dmg * mult;
+    u.radius = u.def.radius * M.radiusGrow ** (tier - 1);
+    u.guardian = guardian;
+  }
+  emit(b, { type: 'spawn', side: 1, id: u.id, x, guardian });
 }
 
 export function setMerge(b, on) {
@@ -310,6 +322,7 @@ function damageKeep(b, owner, amount) {
   const before = b.enemy.keepHp;
   b.enemy.keepHp = Math.max(0, before - amount);
   const dealt = before - b.enemy.keepHp;
+  b.dealt += dealt;
   const g = b.keepGoldTotal * (dealt / b.enemy.keepMax) * b.goldMult;
   if (g > 0) b.gold += g;
   emit(b, { type: 'keepHit', side: 1, amount: dealt, gold: g });
@@ -428,7 +441,7 @@ function checkEnd(b) {
   if (b.player.keepHp <= 0) finish(b, 'lose', 'keep');
   else if (b.hasEnemyKeep && b.enemy.keepHp <= 0) finish(b, 'win', 'keep');
   else if (b.killTarget && b.kills >= b.killTarget) finish(b, 'win', 'kills');
-  else if (b.t >= b.timeLimit) finish(b, 'lose', 'time');
+  else if (b.t >= b.timeLimit) finish(b, b.timeWin ? 'win' : 'lose', 'time');
 }
 
 export function finish(b, result, reason) {
@@ -456,6 +469,9 @@ export function summarize(b) {
     gold: b.gold,
     winGold: b.winGold,
     lossGold: b.lossGold || 0,
+    keepLeft: b.player.keepMax ? b.player.keepHp / b.player.keepMax : 0,
+    dealt: b.dealt,
+    eventType: b.eventType,
     kills: b.kills,
     merges: b.merges,
     skillsUsed: b.skillsUsed,

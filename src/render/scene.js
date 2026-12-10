@@ -6,6 +6,7 @@ import { mulberry32 } from '../core/rng.js';
 import { drawUnit, unitTop, drawStar, DRAW_SCALE, OUTLINE } from './draw.js';
 import { mix, darken, lighten, alpha, tone } from './color.js';
 import { fmt } from '../core/format.js';
+import { drawGlow, deviceScale } from './sprites.js';
 
 const TAU = Math.PI * 2;
 const OUT = OUTLINE;
@@ -707,38 +708,21 @@ function kpart(ctx, path, fill, shade, light, lw) {
   ctx.stroke();
 }
 
-export function drawKeep(ctx, view, side, info, hpFrac, t, isCavern) {
-  const s = view.s;
-  const frontX = side === 0 ? view.x(B.world.playerKeepX) : view.x(B.world.enemyKeepX);
-  const gY = view.groundY;
-  const k = s * KEEP_K; // px per design unit
-  const lw = Math.max(0.035, Math.min(0.09, 2.4 / k));
-  ctx.save();
-  ctx.translate(frontX + (side === 0 ? -60 : 60) * s, gY + 6 * s);
-  ctx.scale(k, k);
+// Stone, roof, door and damage are drawn once into a cached image; flag, window glow and smoke animate on top.
+const keepCache = new Map();
+const KEEP_BOUNDS = [-2.4, -6.3, 2.8, 0.3];
+
+function keepStatic(ctx, side, info, dmg, isCavern, lw) {
   const R = (x, y, w, h, r) => () => (ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h));
   if (side === 1 && isCavern) {
-    // cave mouth
     kpart(ctx, () => ctx.ellipse(0.2, 0, 2.4, 4.4, 0, Math.PI, TAU), '#4a4560', () => ctx.ellipse(1.6, -1, 1.6, 4, 0, 0, TAU), null, lw);
     kpart(ctx, () => ctx.ellipse(0.1, 0, 1.6, 3.2, 0, Math.PI, TAU), '#0c0812', null, null, lw);
-    for (const [x, y] of [[-0.6, -1.6], [0.5, -1.9]]) {
-      ctx.save();
-      ctx.shadowColor = '#7dffcf';
-      ctx.shadowBlur = 12;
-      ctx.fillStyle = '#7dffcf';
-      ctx.beginPath();
-      ctx.ellipse(x, y, 0.12, 0.08, 0, 0, TAU);
-      ctx.fill();
-      ctx.restore();
-    }
-    ctx.restore();
     return;
   }
   const enemy = side === 1;
   const p = info.palette;
   const stone = enemy ? '#5a4266' : '#ddd2ba';
   const roof = enemy ? '#8a2040' : p.main;
-  // body with brick pattern
   kpart(ctx, R(-1.45, -3.7, 2.9, 3.7, 0.12), stone, () => ctx.rect(0.55, -3.7, 1, 3.7), () => ctx.rect(-1.45, -3.7, 0.25, 3.7), lw);
   ctx.save();
   ctx.beginPath();
@@ -750,17 +734,14 @@ export function drawKeep(ctx, view, side, info, hpFrac, t, isCavern) {
     for (let c = -1; c < 6; c++) ctx.strokeRect(-1.45 + c * 0.6 + (r % 2) * 0.3, -3.7 + r * 0.48, 0.6, 0.48);
   }
   ctx.restore();
-  // battlements
   for (let i = 0; i < 5; i++) {
     const x = -1.6 + i * 0.68;
     kpart(ctx, R(x, -4.15, 0.48, 0.55, 0.06), stone, () => ctx.rect(x + 0.3, -4.2, 0.3, 0.7), null, lw);
     if (enemy) kpart(ctx, () => { ctx.moveTo(x + 0.08, -4.15); ctx.lineTo(x + 0.24, -4.55); ctx.lineTo(x + 0.4, -4.15); ctx.closePath(); }, '#2a1830', null, null, lw * 0.8);
   }
-  // spire roof
   kpart(ctx, () => { ctx.moveTo(-1.35, -4.15); ctx.lineTo(0, -6.1); ctx.lineTo(1.35, -4.15); ctx.closePath(); }, roof,
     () => { ctx.moveTo(0, -6.1); ctx.lineTo(1.4, -4.1); ctx.lineTo(0.2, -4.1); ctx.closePath(); },
     () => { ctx.moveTo(-0.15, -5.7); ctx.lineTo(-0.9, -4.3); ctx.lineTo(-0.7, -4.3); ctx.closePath(); }, lw);
-  // door
   kpart(ctx, () => { ctx.moveTo(-0.45, 0); ctx.lineTo(-0.45, -0.95); ctx.arc(0, -0.95, 0.45, Math.PI, 0); ctx.lineTo(0.45, 0); ctx.closePath(); }, enemy ? '#1a0f20' : '#6a4630', null, null, lw);
   if (!enemy) {
     ctx.strokeStyle = alpha(OUT, 0.5);
@@ -779,24 +760,57 @@ export function drawKeep(ctx, view, side, info, hpFrac, t, isCavern) {
       ctx.fill();
     }
   }
-  // windows
   const win = enemy ? '#ff3a52' : '#ffd96a';
-  const flicker = 0.8 + Math.sin(t * 4 + side) * 0.2;
-  ctx.save();
-  ctx.globalAlpha = flicker;
-  ctx.shadowColor = win;
-  ctx.shadowBlur = 14;
   for (const x of [-0.65, 0.35]) kpart(ctx, R(x, -2.75, 0.3, 0.5, 0.14), win, null, null, lw * 0.8);
-  ctx.restore();
-  // flag
-  kpart(ctx, R(-0.05, -7.25, 0.1, 1.2, 0.04), '#5a4a3a', null, null, lw * 0.8);
+  if (dmg >= 1) crack(ctx, [[-1.1, -3.3], [-0.85, -2.9], [-1.0, -2.5], [-0.8, -2.1]], lw);
+  if (dmg >= 2) crack(ctx, [[0.9, -3.6], [0.7, -3.1], [0.95, -2.6], [0.75, -1.9], [0.9, -1.4]], lw);
+}
+
+function keepImage(ctx, side, info, dmg, isCavern, k, lw) {
+  const dev = deviceScale(ctx);
+  const ppu = k * dev;
+  const key = `${info.id}|${side}|${dmg}|${isCavern ? 1 : 0}|${ppu.toFixed(1)}`;
+  let img = keepCache.get(key);
+  if (img) return img;
+  if (keepCache.size > 40) keepCache.clear();
+  const [x0, y0, x1, y1] = KEEP_BOUNDS;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.ceil((x1 - x0) * ppu);
+  canvas.height = Math.ceil((y1 - y0) * ppu);
+  const g = canvas.getContext('2d');
+  g.setTransform(ppu, 0, 0, ppu, -x0 * ppu, -y0 * ppu);
+  keepStatic(g, side, info, dmg, isCavern, lw);
+  img = { canvas, x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  keepCache.set(key, img);
+  return img;
+}
+
+export function drawKeep(ctx, view, side, info, hpFrac, t, isCavern) {
+  const s = view.s;
+  const frontX = side === 0 ? view.x(B.world.playerKeepX) : view.x(B.world.enemyKeepX);
+  const gY = view.groundY;
+  const k = s * KEEP_K; // px per design unit
+  const lw = Math.max(0.035, Math.min(0.09, 2.4 / k));
+  const dmg = hpFrac < 0.33 ? 2 : hpFrac < 0.66 ? 1 : 0;
+  const img = keepImage(ctx, side, info, dmg, isCavern, k, lw);
+  ctx.save();
+  ctx.translate(frontX + (side === 0 ? -60 : 60) * s, gY + 6 * s);
+  ctx.scale(k, k);
+  ctx.drawImage(img.canvas, img.x, img.y, img.w, img.h);
+  if (side === 1 && isCavern) {
+    for (const [x, y] of [[-0.6, -1.6], [0.5, -1.9]]) drawGlow(ctx, x, y, 0.45, '#7dffcf', 0.6 + Math.sin(t * 3 + x) * 0.2);
+    ctx.restore();
+    return;
+  }
+  const enemy = side === 1;
+  const win = enemy ? '#ff3a52' : '#ffd96a';
+  const flicker = 0.45 + Math.sin(t * 4 + side) * 0.15;
+  for (const x of [-0.5, 0.5]) drawGlow(ctx, x, -2.5, 0.6, win, flicker);
+  kpart(ctx, () => (ctx.roundRect ? ctx.roundRect(-0.05, -7.25, 0.1, 1.2, 0.04) : ctx.rect(-0.05, -7.25, 0.1, 1.2)), '#5a4a3a', null, null, lw * 0.8);
   const wv = Math.sin(t * 3) * 0.12;
   const d = enemy ? -1 : 1;
   kpart(ctx, () => { ctx.moveTo(0, -7.2); ctx.quadraticCurveTo(0.5 * d, -7.15 + wv, 1.05 * d, -7.0 + wv); ctx.lineTo(0, -6.68); ctx.closePath(); }, enemy ? '#c02a48' : '#4fa3e0', null, null, lw * 0.8);
-  // damage
-  if (hpFrac < 0.66) crack(ctx, [[-1.1, -3.3], [-0.85, -2.9], [-1.0, -2.5], [-0.8, -2.1]], lw);
-  if (hpFrac < 0.33) {
-    crack(ctx, [[0.9, -3.6], [0.7, -3.1], [0.95, -2.6], [0.75, -1.9], [0.9, -1.4]], lw);
+  if (dmg >= 2) {
     ctx.fillStyle = 'rgba(60,50,50,0.35)';
     for (let i = 0; i < 3; i++) {
       const kk = (t * 0.5 + i / 3) % 1;
@@ -901,15 +915,7 @@ function drawProjectile(ctx, view, p) {
       ctx.fill();
     }
     ctx.globalAlpha = 1;
-    if (kind.glow) {
-      const g = ctx.createRadialGradient(x, y, 0, x, y, r * 3);
-      g.addColorStop(0, alpha(p.shadow ? '#ff6a8a' : kind.glow, 0.6));
-      g.addColorStop(1, alpha(p.shadow ? '#ff6a8a' : kind.glow, 0));
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(x, y, r * 3, 0, TAU);
-      ctx.fill();
-    }
+    if (kind.glow) drawGlow(ctx, x, y, r * 3, p.shadow ? '#ff6a8a' : kind.glow, 0.6);
     ctx.beginPath();
     ctx.arc(x, y, r, 0, TAU);
     ctx.fillStyle = color;
@@ -1000,7 +1006,8 @@ export function drawBattle(ctx, view, b, bg, t) {
   }
 
   keepBar(ctx, view, 0, b.player.keepHp / b.player.keepMax, fmt(b.player.keepHp));
-  if (b.hasEnemyKeep) keepBar(ctx, view, 1, b.enemy.keepHp / b.enemy.keepMax, fmt(b.enemy.keepHp));
+  if (b.eventType === 'breaker') keepBar(ctx, view, 1, 1, `Damage ${fmt(b.dealt)}`);
+  else if (b.hasEnemyKeep) keepBar(ctx, view, 1, b.enemy.keepHp / b.enemy.keepMax, fmt(b.enemy.keepHp));
 }
 
 export { lighten, mix };

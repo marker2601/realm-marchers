@@ -1,6 +1,8 @@
 // Active skills cast by hand during battle. `value(lv)` is the main number at a level.
+// `unlockAt` works like for cards: the skill joins the draw pool once you reach that progress.
 export const SKILLS = {
   rootbind: {
+    unlockAt: 2,
     name: 'Rootbind',
     color: '#6fcf5b',
     icon: 'vine',
@@ -10,6 +12,7 @@ export const SKILLS = {
     desc: (v) => `Vines hold every enemy in place for ${v.toFixed(1)}s.`,
   },
   starfall: {
+    unlockAt: 1,
     name: 'Starfall',
     color: '#ffd84d',
     icon: 'star',
@@ -20,6 +23,7 @@ export const SKILLS = {
     desc: (v, lv) => `${7 + lv} stars strike random enemies for ${Math.round(v * 100)}% of your melee damage each.`,
   },
   rallyhorn: {
+    unlockAt: 1,
     name: 'Rally Horn',
     color: '#ff8a4d',
     icon: 'horn',
@@ -30,6 +34,7 @@ export const SKILLS = {
     desc: (v) => `Your units gain +${Math.round(v * 100)}% damage and speed for 10s.`,
   },
   manasurge: {
+    unlockAt: 3,
     name: 'Mana Surge',
     color: '#59b8ff',
     icon: 'drop',
@@ -39,6 +44,7 @@ export const SKILLS = {
     desc: (v) => `Instantly gain ${Math.round(v)} mana.`,
   },
   fusionpulse: {
+    unlockAt: 6,
     name: 'Fusion Pulse',
     color: '#d36bff',
     icon: 'merge',
@@ -48,6 +54,7 @@ export const SKILLS = {
     desc: (v) => `Merge every matching pair on the field, then heal your units ${Math.round(v * 100)}%.`,
   },
   guardiandome: {
+    unlockAt: 4,
     name: 'Guardian Dome',
     color: '#7ff0e0',
     icon: 'dome',

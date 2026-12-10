@@ -2,15 +2,16 @@
 import { REALMS } from '../config/realms.js';
 import { BALANCE as B } from '../config/balance.js';
 import { fmt } from '../core/format.js';
-import { isUnlocked, unlockLabel, portalCost } from '../core/economy.js';
+import { isUnlocked, unlockLabel, LEVELS } from '../core/economy.js';
 import { h, icon, toast } from './ui.js';
+import { triesLeft, ensureEvent } from '../core/events.js';
 import { sfx } from '../platform/sfx.js';
 
 export const NAV = [
   { id: 'home', label: 'Battle', icon: 'sword' },
   { id: 'upgrades', label: 'Upgrade', icon: 'up' },
-  { id: 'cards', label: 'Cards', icon: 'card', feature: 'cards' },
-  { id: 'skills', label: 'Skills', icon: 'wand', feature: 'skills' },
+  { id: 'cards', label: 'Collect', icon: 'card', feature: 'cards', also: ['skills', 'gear'] },
+  { id: 'events', label: 'Events', icon: 'trophy', feature: 'events' },
   { id: 'dungeon', label: 'Caverns', icon: 'cave', feature: 'dungeon' },
   { id: 'tasks', label: 'Tasks', icon: 'list' },
   { id: 'shop', label: 'Shop', icon: 'shop' },
@@ -20,13 +21,13 @@ function badge(app, id) {
   const s = app.state;
   switch (id) {
     case 'upgrades':
-      return s.gold >= portalCost(s.realm);
+      return !!s.cleared;
     case 'cards':
-      return s.crystals >= B.cards.pull1;
-    case 'skills':
-      return s.scrolls >= B.skills.pull1;
+      return s.crystals >= B.cards.pull1 || s.scrolls >= B.skills.pull1;
     case 'dungeon':
       return s.dungeon.keys > 0;
+    case 'events':
+      return triesLeft(s) > 0;
     case 'tasks':
       return s.daily.chestReady || s.daily.tasks.some((t) => !t.claimed && t.progress >= t.target);
     case 'shop':
@@ -38,17 +39,19 @@ function badge(app, id) {
 
 export function renderShell(root, app, active) {
   const s = app.state;
+  ensureEvent(s);
   const realm = REALMS[s.realm];
   const rail = h(
     'nav',
     { class: 'rail', 'aria-label': 'Main' },
     NAV.map((n) => {
       const locked = n.feature && !isUnlocked(s, n.feature);
+      const here = n.id === active || (n.also || []).includes(active);
       return h(
         'button',
         {
-          class: `rail-btn${n.id === active ? ' active' : ''}${locked ? ' locked' : ''}`,
-          'aria-current': n.id === active ? 'page' : null,
+          class: `rail-btn${here ? ' active' : ''}${locked ? ' locked' : ''}`,
+          'aria-current': here ? 'page' : null,
           onClick: () => {
             sfx('click');
             if (locked) {
@@ -71,7 +74,7 @@ export function renderShell(root, app, active) {
       'div',
       { class: 'where' },
       h('strong', null, realm.name),
-      h('span', null, `Cycle ${s.cycle} · Realm ${s.realm + 1}/6 · Stage ${s.stage}`),
+      h('span', null, `Cycle ${s.cycle} · Realm ${s.realm + 1}/6 · ${s.cleared ? 'Realm cleared' : `Level ${s.stage}/${LEVELS}`}`),
     ),
     h(
       'div',

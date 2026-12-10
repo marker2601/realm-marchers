@@ -3,11 +3,14 @@ import { BALANCE as B } from '../config/balance.js';
 import { SKILLS } from '../config/skills.js';
 import { REALMS, CAVERN } from '../config/realms.js';
 import { createBattle, stepBattle, spawnPlayerUnit, castSkill, setMerge, addBonusMana, summarize, finish, FIXED_DT } from '../battle/battle.js';
-import { campaignBattleOpts, dungeonBattleOpts, dungeonReward } from '../core/economy.js';
-import { applyBattleResult } from '../core/actions.js';
+import { campaignBattleOpts, dungeonBattleOpts, dungeonReward, LEVELS, levelStars, progressIndex } from '../core/economy.js';
+import { applyBattleResult, allowedSpeeds } from '../core/actions.js';
+import { speedOffer } from './screens/shop.js';
+import { eventBattleOpts, eventAt, eventScore, finishEvent } from '../core/events.js';
+import { submitScore } from '../platform/leaderboard.js';
 import { computeView, renderBackground, drawBattle } from '../render/scene.js';
 import { createFx, fxHandle, fxUpdate, fxDraw } from '../render/fx.js';
-import { drawPortrait } from '../render/draw.js';
+import { drawPortrait, clearSpriteCache } from '../render/draw.js';
 import { fmt } from '../core/format.js';
 import { h, icon, modal, toast } from './ui.js';
 import { sfx } from '../platform/sfx.js';
@@ -17,14 +20,17 @@ import { showRewarded, adsAvailable } from '../platform/ads.js';
 export function startBattle(root, app, params = {}) {
   const st = app.state;
   const seed = (Date.now() ^ (Math.random() * 1e9)) >>> 0;
-  const opts = params.mode === 'dungeon' ? dungeonBattleOpts(st, seed, params.stage) : campaignBattleOpts(st, seed);
+  const opts =
+    params.mode === 'dungeon' ? dungeonBattleOpts(st, seed, params.stage) : params.mode === 'event' ? eventBattleOpts(st, seed) : campaignBattleOpts(st, seed, params.level ?? st.stage);
   const b = createBattle(opts);
   const fx = createFx();
   const isDungeon = opts.mode === 'dungeon';
-  const realm = isDungeon ? CAVERN : REALMS[st.realm];
+  const isEvent = opts.mode === 'event';
+  const ev = isEvent ? eventAt() : null;
+  const realm = isDungeon ? CAVERN : REALMS[opts.scene];
   app.battle = b; // inspectable from the console while testing
 
-  let speed = st.settings.speed || 1;
+  let speed = allowedSpeeds(st).includes(st.settings.speed) ? st.settings.speed : 1;
   let paused = false;
   let ended = false;
   let destroyed = false;
@@ -41,7 +47,7 @@ export function startBattle(root, app, params = {}) {
   const ctx = canvas.getContext('2d');
 
   const goldEl = h('span', { class: 'hud-gold-val' }, '0');
-  const waveEl = h('div', { class: 'hud-wave' }, isDungeon ? `Crystal Caverns · Stage ${opts.stage}` : `${realm.name} · Stage ${st.stage}`);
+  const waveEl = h('div', { class: 'hud-wave' }, isDungeon ? `Crystal Caverns · Stage ${opts.stage}` : isEvent ? `${ev.type.glyph} ${ev.type.name} · ${realm.name}` : `${realm.name} · Level ${opts.stage}/${LEVELS}`);
   const bannerEl = h('div', { class: 'hud-banner' });
   const speedBtn = h('button', { class: 'hud-btn', 'aria-label': 'Battle speed', onClick: () => toggleSpeed() }, `x${speed}`);
   const pauseBtn = h('button', { class: 'hud-btn', 'aria-label': 'Pause', onClick: () => openPause() }, icon('pause'));
@@ -51,7 +57,7 @@ export function startBattle(root, app, params = {}) {
     { class: 'hud-top' },
     h('div', { class: 'hud-left' }, pauseBtn, speedBtn),
     h('div', { class: 'hud-center' }, waveEl),
-    h('div', { class: 'hud-right' }, isDungeon ? h('span', { class: 'hud-kills' }) : h('span', { class: 'hud-gold' }, icon('gold'), goldEl)),
+    h('div', { class: 'hud-right' }, isDungeon ? h('span', { class: 'hud-kills' }) : isEvent ? h('span', { class: 'hud-gold hud-score' }, '★', goldEl) : h('span', { class: 'hud-gold' }, icon('gold'), goldEl)),
   );
 
   const manaVal = h('span', { class: 'mana-val' }, '0');
@@ -155,10 +161,21 @@ export function startBattle(root, app, params = {}) {
   }
 
   function toggleSpeed() {
-    speed = speed === 1 ? 2 : 1;
+    const allowed = allowedSpeeds(st);
+    if (allowed.length < 2) {
+      paused = true;
+      speedOffer(app, () => {
+        paused = false;
+        last = performance.now();
+        if (allowedSpeeds(st).length > 1) toggleSpeed();
+      });
+      return;
+    }
+    speed = allowed[(allowed.indexOf(speed) + 1) % allowed.length];
     st.settings.speed = speed;
     app.save();
     speedBtn.textContent = `x${speed}`;
+    speedBtn.classList.toggle('fast', speed > 1);
     sfx('click');
   }
 
@@ -269,9 +286,16 @@ export function startBattle(root, app, params = {}) {
         case 'keepHit':
           if (e.side === 0) sfx('keep');
           break;
+        case 'spawn':
+          if (e.guardian) {
+            banner('Realm Guardian!', 'final');
+            sfx('wave');
+            haptic('heavy');
+          }
+          break;
         case 'wave':
           if (!isDungeon) {
-            banner(e.final ? 'Final wave!' : `Wave ${e.n}`, e.final ? 'final' : '');
+            banner(e.final && !isEvent ? 'Final wave!' : `Wave ${e.n}`, e.final && !isEvent ? 'final' : '');
             sfx('wave');
           }
           break;
@@ -311,6 +335,7 @@ export function startBattle(root, app, params = {}) {
       s.btn.classList.toggle('ready', sk.cd <= 0);
     });
     if (isDungeon) top.querySelector('.hud-kills').textContent = `Defeated ${Math.min(b.kills, b.killTarget)} / ${b.killTarget}`;
+    else if (isEvent) goldEl.textContent = fmt(eventScore(b.eventType, { kills: b.kills, merges: b.merges, dealt: b.dealt, result: null }));
     else goldEl.textContent = fmt(b.gold);
     const left = Math.max(0, b.timeLimit - b.t);
     waveEl.dataset.time = left < 30 ? `${Math.ceil(left)}s left` : '';
@@ -329,6 +354,7 @@ export function startBattle(root, app, params = {}) {
   function showResults() {
     if (destroyed) return;
     const sum = summarize(b);
+    if (isEvent) return showEventResults(sum);
     const win = sum.result === 'win';
     let claimed = false;
     const claim = (mult) => {
@@ -336,11 +362,17 @@ export function startBattle(root, app, params = {}) {
       claimed = true;
       applyBattleResult(st, sum, mult);
       app.save();
+      if (!isDungeon && sum.result === 'win') submitScore('stars', Object.values(st.stars).reduce((a, n) => a + n, 0) + 18 * (progressIndex(st)));
     };
     const lines = [];
     if (isDungeon) {
       lines.push(win ? h('p', { class: 'big-reward' }, icon('crystal'), `+${dungeonReward(sum.stage)} crystals`) : h('p', null, 'The critters held the cavern. No key was used.'));
     } else {
+      if (win) {
+        const n = levelStars(sum.keepLeft);
+        lines.push(h('p', { class: 'result-stars', 'aria-label': `${n} of 3 stars` }, [0, 1, 2].map((i) => h('span', { class: i < n ? '' : 'off' }, '★'))));
+        if (sum.stage >= st.stage) lines.push(h('p', { class: 'unlock-note' }, sum.stage < LEVELS ? `Level ${sum.stage + 1} unlocked!` : 'Realm cleared! The Portal is open.'));
+      }
       lines.push(h('p', { class: 'big-reward' }, icon('gold'), `+${fmt(sum.gold)} gold`));
       if (win && sum.winGold) lines.push(h('p', { class: 'muted' }, `Includes victory bonus ${fmt(sum.winGold)}.`));
       if (!win && sum.lossGold) lines.push(h('p', { class: 'muted' }, `Includes ${fmt(sum.lossGold)} for holding out.`));
@@ -381,6 +413,26 @@ export function startBattle(root, app, params = {}) {
       dismissable: false,
       body: h('div', null, lines),
       buttons,
+    });
+  }
+
+  function showEventResults(sum) {
+    const res = finishEvent(st, sum);
+    app.save();
+    submitScore('event', res.best);
+    modal({
+      title: `${ev.type.glyph} ${ev.type.name}`,
+      className: 'results win',
+      dismissable: false,
+      body: h(
+        'div',
+        null,
+        h('p', { class: 'big-reward' }, `${fmt(res.score)} points`),
+        h('p', { class: res.newBest ? 'unlock-note' : 'muted' }, res.newBest ? 'New best score!' : `Best this event: ${fmt(res.best)}`),
+        res.rewards.length ? h('p', null, h('strong', null, 'Milestone rewards: '), res.rewards.join(', ')) : null,
+        h('p', { class: 'muted' }, `Defeated ${sum.kills} · merges ${sum.merges}${sum.dealt ? ` · damage ${fmt(sum.dealt)}` : ''}`),
+      ),
+      buttons: [{ label: 'Continue', kind: 'primary', onClick: () => app.go('events') }],
     });
   }
 
@@ -426,6 +478,7 @@ export function startBattle(root, app, params = {}) {
 
   return () => {
     destroyed = true;
+    clearSpriteCache();
     clearTimeout(endTimer);
     app.battle = null;
     cancelAnimationFrame(raf);

@@ -2,6 +2,7 @@
 import { pickWeighted } from '../core/rng.js';
 
 const SPAWN_ORDER = [0, 2, 1]; // melee in front, then heavy, ranged at the back
+export const GUARDIAN = -1;
 
 export function createWaves(plan) {
   return { plan, idx: 0, nextAt: plan.firstAt, queue: [], spawnT: 0, trickleT: plan.trickleEvery };
@@ -23,6 +24,7 @@ export function stepWaves(b, dt, spawn, emit) {
       budget -= roster[r].cost;
     }
     q.sort((a, c) => SPAWN_ORDER.indexOf(a) - SPAWN_ORDER.indexOf(c));
+    if (p.guardian && w.idx + 1 === p.total) q.push(GUARDIAN); // the Realm Guardian closes the final wave
     w.queue.push(...q);
     w.idx += 1;
     emit(b, { type: 'wave', n: w.idx, total: p.total, final: w.idx === p.total });
@@ -31,7 +33,9 @@ export function stepWaves(b, dt, spawn, emit) {
   if (w.queue.length) {
     w.spawnT -= dt;
     if (w.spawnT <= 0) {
-      spawn(b, w.queue.shift());
+      const next = w.queue.shift();
+      if (next === GUARDIAN) spawn(b, 2, p.guardian, true);
+      else spawn(b, next);
       w.spawnT = p.spawnInterval;
     }
   } else if (w.idx >= p.total) {

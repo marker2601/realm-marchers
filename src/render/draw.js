@@ -2,6 +2,7 @@
 // Every unit is built from its `look` (body, head, weapon, flags) and its realm palette.
 // Space: feet at (0,0), up is -y, the unit faces +x. Enemies are mirrored.
 import { paletteFor, tone, mix, alpha } from './color.js';
+import { drawGlow, deviceScale } from './sprites.js';
 
 export const DRAW_SCALE = 1.95; // visual size relative to the simulation radius
 export const OUTLINE = '#2b1b17';
@@ -82,13 +83,7 @@ function limb(x1, y1, x2, y2, w, color, cx, cy) {
 }
 
 function glow(x, y, r, color, a = 0.55) {
-  const g = C.createRadialGradient(x, y, 0, x, y, r);
-  g.addColorStop(0, alpha(color, a));
-  g.addColorStop(1, alpha(color, 0));
-  C.fillStyle = g;
-  C.beginPath();
-  C.arc(x, y, r, 0, TAU);
-  C.fill();
+  drawGlow(C, x, y, r, color, a);
 }
 
 function starPath(x, y, r, points = 5, inner = 0.45) {
@@ -191,7 +186,7 @@ function headDeco(kind, p, hx, hy, s, u, t) {
     case 'cog': {
       const cy = hy - 0.12 * s;
       const r = 0.26 * s;
-      const rot = t * 0.9;
+      const rot = t * (TAU / 5);
       part(() => {
         for (let i = 0; i < 20; i++) {
           const a = (i / 20) * TAU + rot;
@@ -205,7 +200,7 @@ function headDeco(kind, p, hx, hy, s, u, t) {
     }
     case 'star': {
       glow(hx, hy - 0.16 * s, 0.4 * s, p.glow, 0.5);
-      const wob = Math.sin(t * 3) * 0.06;
+      const wob = Math.sin(t * TAU) * 0.06;
       C.save();
       C.translate(hx, hy - 0.16 * s);
       C.rotate(wob);
@@ -284,7 +279,7 @@ function weapon(kind, p, look, x, y, u, t, size = 1) {
       }
       break;
     case 'sling': {
-      const spin = t * (s > 0 ? 18 : 6);
+      const spin = t * TAU * (s > 0 ? 3 : 1);
       const sx = Math.cos(spin) * 0.26;
       const sy = -0.3 + Math.sin(spin) * 0.12;
       limb(0, 0, sx, sy, 0.025, '#6b4a2b');
@@ -330,14 +325,14 @@ function weapon(kind, p, look, x, y, u, t, size = 1) {
       break;
     }
     case 'orb': {
-      const bob = Math.sin(t * 4) * 0.05;
+      const bob = Math.sin(t * TAU) * 0.05;
       const ox = 0.12 + s * 0.15;
       glow(ox, -0.28 + bob, 0.38, p.glow, 0.6);
       part(E(ox, -0.28 + bob, 0.13, 0.13), p.glow, null, E(ox - 0.04, -0.32 + bob, 0.05, 0.04), LW * 0.7);
       break;
     }
     case 'lantern': {
-      const sway = Math.sin(t * 3) * 0.15;
+      const sway = Math.sin(t * TAU) * 0.15;
       C.rotate(sway);
       limb(0, 0, 0, 0.14, 0.02, p.dark);
       glow(0, 0.3, 0.38, p.glow, 0.6);
@@ -349,7 +344,7 @@ function weapon(kind, p, look, x, y, u, t, size = 1) {
       C.translate(s * 0.12, 0);
       part(RR(-0.18, -0.16, 0.22, 0.32, 0.06), p.dark);
       part(POLY([0.02, -0.2, 0.62, 0, 0.02, 0.2]), '#c9d1da', POLY([0.02, 0.0, 0.62, 0, 0.02, 0.2]), null);
-      const k = (t * 5) % 1;
+      const k = (t * 4) % 1;
       C.strokeStyle = 'rgba(43,27,23,0.6)';
       C.lineWidth = 0.025;
       for (let i = 0; i < 3; i++) {
@@ -405,7 +400,7 @@ function drawRound(p, look, u, t) {
   const col = bodyColor(look, p);
   if (look.head === 'star') {
     // comet tail streaming behind
-    const wv = Math.sin(t * 6) * 0.04;
+    const wv = Math.sin(t * TAU) * 0.04;
     flat(() => {
       C.moveTo(-0.2, -0.85);
       C.quadraticCurveTo(-0.7, -0.95 + wv, -1.0, -0.7 + wv);
@@ -415,7 +410,7 @@ function drawRound(p, look, u, t) {
   }
   if (look.greenSkin) {
     // gale scarf trailing in the wind
-    const wv = Math.sin(t * 8) * 0.05;
+    const wv = Math.sin(t * TAU * 2) * 0.05;
     part(() => {
       C.moveTo(-0.3, -0.5);
       C.quadraticCurveTo(-0.6, -0.55 + wv, -0.78, -0.42 - wv);
@@ -563,7 +558,7 @@ function drawBlock(p, look, u, t) {
     }, p.accent, null, null, LW * 0.8);
   }
   if (look.cracks) {
-    const pulse = 0.75 + Math.sin(t * 5) * 0.25;
+    const pulse = 0.75 + Math.sin(t * TAU) * 0.25;
     glow(0, -0.9, 0.7, p.main, 0.3 * pulse);
     C.beginPath();
     C.moveTo(-0.35, -1.25);
@@ -590,7 +585,7 @@ function drawBlock(p, look, u, t) {
       part(E(0.05, -0.75, 0.17, 0.17), p.second, null, null, LW * 0.7);
       C.beginPath();
       C.moveTo(0.05, -0.75);
-      C.lineTo(0.05 + Math.cos(t * 2) * 0.12, -0.75 + Math.sin(t * 2) * 0.12);
+      C.lineTo(0.05 + Math.cos(t * TAU) * 0.12, -0.75 + Math.sin(t * TAU) * 0.12);
       C.strokeStyle = OUTLINE;
       C.lineWidth = 0.035;
       C.stroke();
@@ -604,7 +599,7 @@ function drawBlock(p, look, u, t) {
   }
   // head
   if (look.head === 'chimney') {
-    const k0 = t * 0.9;
+    const k0 = t;
     for (let i = 0; i < 3; i++) {
       const k = (k0 + i / 3) % 1;
       flat(E(-0.28 - k * 0.3, -2.1 - k * 0.6, 0.08 + k * 0.16, 0.07 + k * 0.14), `rgba(240,240,240,${0.7 * (1 - k)})`);
@@ -640,7 +635,7 @@ function drawBlock(p, look, u, t) {
 
 function drawBird(p, look, u, t) {
   const st = step(u, 0.12);
-  const flap = Math.sin(t * 9) * 0.35;
+  const flap = Math.sin(t * TAU * 2) * 0.35;
   for (const [x, d] of [[-0.18, st], [0.2, -st]]) {
     limb(x, -0.7, x + d, -0.06, 0.06, '#e0a030');
     part(E(x + d + 0.05, -0.04, 0.12, 0.05), '#e0a030', null, null, LW * 0.7);
@@ -665,16 +660,16 @@ function drawBird(p, look, u, t) {
 }
 
 function drawSerpent(p, look, u, t) {
-  const bob = Math.sin(t * 2.5 + u.id) * 0.06;
+  const bob = Math.sin(t * TAU) * 0.06;
   flat(E(0, 0, 0.9, 0.12), 'rgba(0,0,0,0.18)');
   for (let k = 0; k < 7; k++) {
     const x = -1.2 + k * 0.3;
-    const y = -0.95 + Math.sin(t * 3 + k * 0.9) * 0.18 + bob;
+    const y = -0.95 + Math.sin(t * TAU + k * 0.9) * 0.18 + bob;
     const r = 0.17 + k * 0.035;
     part(E(x, y, r, r), k % 2 ? p.main : tone(p.main).s, null, E(x - r * 0.3, y - r * 0.4, r * 0.35, r * 0.2), LW * 0.85);
   }
   const hx = 0.95;
-  const hy = -1.05 + Math.sin(t * 3 + 6.3) * 0.12 + bob;
+  const hy = -1.05 + Math.sin(t * TAU + 6.3) * 0.12 + bob;
   const s = swing(u);
   part(() => {
     C.moveTo(hx + 0.18, hy + 0.05);
@@ -686,8 +681,8 @@ function drawSerpent(p, look, u, t) {
   headDeco('star', p, hx - 0.18, hy - 0.26, 1.1, u, t);
   eyes(p, hx + 0.08, hy - 0.08, 0.6);
   for (let i = 0; i < 3; i++) {
-    const k = (t * 0.7 + i / 3) % 1;
-    flat(starPath(-1.3 - k * 0.4, -1.0 + Math.sin(i * 2 + t) * 0.3, 0.06 * (1 - k), 4, 0.4), alpha(p.glow, 1 - k));
+    const k = (t + i / 3) % 1;
+    flat(starPath(-1.3 - k * 0.4, -1.0 + Math.sin(i * 2 + t * TAU) * 0.3, 0.06 * (1 - k), 4, 0.4), alpha(p.glow, 1 - k));
   }
 }
 
@@ -718,9 +713,9 @@ function drawBeetle(p, look, u, t) {
 }
 
 function drawBat(p, look, u, t) {
-  const fy = -1.5 + Math.sin(t * 6 + u.id) * 0.12;
+  const fy = -1.5 + Math.sin(t * TAU) * 0.12;
   flat(E(0, 0, 0.45, 0.1), 'rgba(0,0,0,0.16)');
-  const flap = Math.sin(t * 14 + u.id);
+  const flap = Math.sin(t * TAU * 3);
   for (const sg of [-1, 1]) {
     part(() => {
       C.moveTo(0, fy);
@@ -740,30 +735,98 @@ function drawBat(p, look, u, t) {
 
 const BODIES = { round: drawRound, tall: drawTall, block: drawBlock, bird: drawBird, serpent: drawSerpent, beetle: drawBeetle, bat: drawBat };
 
+// Design-space bounds of each body (x0, y0, x1, y1), generous enough for weapons, glows and smoke.
+const BOUNDS = {
+  round: [-1.2, -1.85, 1.25, 0.2],
+  tall: [-0.75, -1.9, 1.15, 0.2],
+  block: [-1.2, -3.0, 1.7, 0.2],
+  bird: [-1.3, -2.2, 1.4, 0.2],
+  serpent: [-1.95, -2.1, 1.8, 0.2],
+  beetle: [-0.85, -1.05, 1.1, 0.15],
+  bat: [-1.1, -2.4, 1.1, 0.15],
+};
+
+// Cache of pre-drawn poses: 8 walk frames, 5 attack frames, 8 idle frames per unit look, size and tint.
+const sprites = new Map();
+const MAX_SPRITES = 1000;
+
+export function clearSpriteCache() {
+  sprites.clear();
+}
+
+function poseFor(u, t) {
+  if (u.atkAnim > 0) {
+    const f = Math.min(4, Math.floor((1 - u.atkAnim / 0.22) * 5));
+    return { key: `a${f}`, tq: f / 5, state: u.state, walkPhase: 0, atkAnim: 0.22 * (1 - (f + 0.5) / 5) };
+  }
+  if (u.state === 'walk') {
+    const f = ((Math.floor((u.walkPhase / TAU) * 8) % 8) + 8) % 8;
+    return { key: `w${f}`, tq: f / 8, state: 'walk', walkPhase: ((f + 0.5) / 8) * TAU, atkAnim: 0 };
+  }
+  const f = ((Math.floor(t * 8) % 8) + 8) % 8;
+  return { key: `i${f}`, tq: f / 8, state: 'idle', walkPhase: 0, atkAnim: 0 };
+}
+
+function spriteFor(u, body, p, px, dev, t) {
+  const pose = poseFor(u, t);
+  const ppu = px * dev;
+  const key = `${u.def.key}|${u.def.shadow ? 1 : 0}|${u.flash > 0 ? 1 : 0}|${ppu.toFixed(1)}|${pose.key}`;
+  let sp = sprites.get(key);
+  if (sp) {
+    // keep recently used images at the end, so the oldest are evicted first
+    sprites.delete(key);
+    sprites.set(key, sp);
+    return sp;
+  }
+  if (sprites.size >= MAX_SPRITES) {
+    let n = Math.ceil(MAX_SPRITES * 0.15);
+    for (const k of sprites.keys()) {
+      sprites.delete(k);
+      if (--n <= 0) break;
+    }
+  }
+  const [x0, y0, x1, y1] = BOUNDS[body];
+  const pad = 2 / ppu;
+  const w = Math.ceil((x1 - x0 + pad * 2) * ppu);
+  const h = Math.ceil((y1 - y0 + pad * 2) * ppu);
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const g = canvas.getContext('2d');
+  g.setTransform(ppu, 0, 0, ppu, (pad - x0) * ppu, (pad - y0) * ppu);
+  C = g;
+  LW = Math.max(0.035, Math.min(0.1, 2.1 / Math.max(1, px)));
+  const proxy = { def: u.def, side: u.side, tier: u.tier, radius: u.radius, state: pose.state, walkPhase: pose.walkPhase, atkAnim: pose.atkAnim, id: 0 };
+  BODIES[body](p, u.def.look, proxy, pose.tq);
+  sp = { canvas, x: x0 - pad, y: y0 - pad, w: w / ppu, h: h / ppu };
+  sprites.set(key, sp);
+  return sp;
+}
+
 // Draw a unit at screen position (x, y) = its feet. `s` = world-to-screen scale.
-export function drawUnit(ctx, u, x, y, s, t) {
+// Battles draw from the sprite cache; pass direct = true to draw the vectors (menus, one-off images).
+export function drawUnit(ctx, u, x, y, s, t, direct = false) {
   const def = u.def;
   const look = def.look;
   const body = BODIES[look.body] ? look.body : 'round';
   const p = paletteFor(def, u.flash > 0);
   const R = u.radius * DRAW_SCALE;
   const face = u.side === 0 ? 1 : -1;
-  let k = s;
-  if (u.age < 0.18) k *= 0.4 + (u.age / 0.18) * 0.6;
-  if (u.pop > 0) k *= 1 + Math.sin(((0.45 - u.pop) / 0.45) * Math.PI) * 0.28;
+  let dyn = 1;
+  if (u.age < 0.18) dyn *= 0.4 + (u.age / 0.18) * 0.6;
+  if (u.pop > 0) dyn *= 1 + Math.sin(((0.45 - u.pop) / 0.45) * Math.PI) * 0.28;
   const bs = BODY_SCALE[body];
-  const px = R * k * bs; // screen pixels per design unit
-  C = ctx;
-  LW = Math.max(0.035, Math.min(0.1, 2.1 / Math.max(1, px)));
+  const px = R * s * bs; // screen pixels per design unit
+  const dev = deviceScale(ctx);
   ctx.save();
   ctx.translate(x, y);
-  ctx.scale(face * px, px);
+  ctx.scale(face * px * dyn, px * dyn);
   if (body !== 'serpent' && body !== 'bat') {
     if (u.tier > 1) {
       ctx.beginPath();
       ctx.ellipse(0, 0, 0.75, 0.2, 0, 0, TAU);
       ctx.lineWidth = 0.08;
-      ctx.strokeStyle = alpha(u.side === 0 ? '#ffd23f' : '#ff6a8a', 0.8);
+      ctx.strokeStyle = u.side === 0 ? 'rgba(255,210,63,0.8)' : 'rgba(255,106,138,0.8)';
       ctx.stroke();
     }
     ctx.beginPath();
@@ -775,7 +838,14 @@ export function drawUnit(ctx, u, x, y, s, t) {
   const bob = walking ? Math.abs(Math.sin(u.walkPhase)) * 0.06 : Math.sin(t * 2.2 + u.id) * 0.012;
   const lunge = u.atkAnim > 0 && def.role !== 'ranged' ? Math.sin(((0.22 - u.atkAnim) / 0.22) * Math.PI) * 0.18 : 0;
   ctx.translate(lunge, -bob);
-  BODIES[body](p, look, u, t);
+  if (direct) {
+    C = ctx;
+    LW = Math.max(0.035, Math.min(0.1, 2.1 / Math.max(1, px * dyn)));
+    BODIES[body](p, look, u, t);
+  } else {
+    const sp = spriteFor(u, body, p, px, dev, t);
+    ctx.drawImage(sp.canvas, sp.x, sp.y, sp.w, sp.h);
+  }
   ctx.restore();
 }
 
@@ -800,7 +870,7 @@ export function drawPortrait(canvas, def, opts = {}) {
   const body = BODIES[def.look.body] ? def.look.body : 'round';
   const wide = def.radius * DRAW_SCALE * BODY_SCALE[body] * (body === 'serpent' || body === 'bird' ? 2.4 : body === 'block' ? 1.9 : 1.6);
   const s = Math.min((h * 0.8) / top, (w * 0.86) / wide);
-  drawUnit(ctx, fake, w / 2 - (body === 'serpent' ? 0.15 * wide * s : 0), h * 0.92, s, opts.t ?? 0.4);
+  drawUnit(ctx, fake, w / 2 - (body === 'serpent' ? 0.15 * wide * s : 0), h * 0.92, s, opts.t ?? 0.4, true);
 }
 
 // Outlined star, used for tier badges and effects (screen space).

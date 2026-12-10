@@ -2,8 +2,9 @@
 import { BALANCE as B } from '../../config/balance.js';
 import { CARDS, RARITIES, RARITY_ORDER, STAT_LABEL, copiesForNext } from '../../config/cards.js';
 import { SKILLS, SKILL_IDS, skillCopiesForNext } from '../../config/skills.js';
-import { cardMults, skillSlotsUnlocked, skillInfo, progressLabel } from '../../core/economy.js';
-import { pullCards, pullSkills, toggleEquip } from '../../core/actions.js';
+import { cardMults, skillSlotsUnlocked, skillInfo, progressLabel, progressIndex, cardOdds, skillPool, isUnlocked, unlockLabel, gearOdds } from '../../core/economy.js';
+import { pullCards, pullSkills, toggleEquip, pullGear, equipGear } from '../../core/actions.js';
+import { GEAR, GEAR_SLOTS, gearCopiesForNext } from '../../config/gear.js';
 import { mult } from '../../core/format.js';
 import { h, icon, modal, toast, progressBar } from '../ui.js';
 import { sfx } from '../../platform/sfx.js';
@@ -17,10 +18,43 @@ function bonusText(card, lv) {
     .join(', ');
 }
 
+// Tabs shared by the Cards, Skills and Gear pages.
+function tabs(app, active) {
+  const s = app.state;
+  const items = [
+    ['cards', 'Cards', 'cards'],
+    ['skills', 'Skills', 'skills'],
+    ['gear', 'Gear', 'gear'],
+  ];
+  return h(
+    'div',
+    { class: 'tabs', role: 'tablist' },
+    items.map(([id, label, feature]) => {
+      const locked = !isUnlocked(s, feature);
+      return h(
+        'button',
+        {
+          class: `tab${id === active ? ' active' : ''}${locked ? ' locked' : ''}`,
+          role: 'tab',
+          'aria-selected': String(id === active),
+          onClick: () => {
+            sfx('click');
+            if (locked) toast(`${label} unlock at ${unlockLabel(feature)}`);
+            else if (id !== active) app.go(id);
+          },
+        },
+        locked ? icon('lock') : null,
+        label,
+      );
+    }),
+  );
+}
+
 export function renderCards(el, app) {
   const s = app.state;
   const m = cardMults(s);
   const owned = Object.keys(s.cards).length;
+  const p = progressIndex(s);
 
   const pull = (n) => () => {
     const res = pullCards(s, n, Math.random);
@@ -51,8 +85,8 @@ export function renderCards(el, app) {
     { class: 'pull-row' },
     h('button', { class: `btn primary${s.crystals >= B.cards.pull1 ? '' : ' poor'}`, onClick: pull(1) }, 'Draw 1', h('span', { class: 'cost' }, icon('crystal'), String(B.cards.pull1))),
     h('button', { class: `btn primary${s.crystals >= B.cards.pull10 ? '' : ' poor'}`, onClick: pull(10) }, 'Draw 10', h('span', { class: 'cost' }, icon('crystal'), String(B.cards.pull10))),
-    h('button', { class: 'btn ghost', onClick: showOdds }, 'Odds'),
-    h('p', { class: 'muted small' }, 'Cards are permanent and always active. Duplicates level them up.'),
+    h('button', { class: 'btn ghost', onClick: () => showOdds(s) }, 'Odds'),
+    h('p', { class: 'muted small' }, 'Cards are permanent and always active. Repeats level them up; new cards join the draws as you reach higher realms.'),
   );
 
   const grid = h(
@@ -62,7 +96,14 @@ export function renderCards(el, app) {
       const own = s.cards[c.id];
       const r = RARITIES[c.rarity];
       if (!own) {
-        return h('div', { class: 'tcg missing', style: { '--r': r.color } }, h('div', { class: 'glyph' }, '?'), h('div', { class: 'tcg-name' }, c.name), h('div', { class: 'tcg-sub' }, r.label));
+        const later = (c.unlockAt ?? 0) > p;
+        return h(
+          'div',
+          { class: `tcg missing${later ? ' later' : ''}`, style: { '--r': r.color } },
+          h('div', { class: 'glyph' }, later ? '🔒' : '?'),
+          h('div', { class: 'tcg-name' }, c.name),
+          h('div', { class: 'tcg-sub' }, later ? `Drops from ${progressLabel(c.unlockAt)}` : `${r.label} · can drop now`),
+        );
       }
       const need = copiesForNext(own.lv);
       const max = own.lv >= B.cards.maxLevel;
@@ -76,7 +117,7 @@ export function renderCards(el, app) {
       );
     }),
   );
-  el.replaceChildren(h('div', { class: 'collection' }, head, actions, grid));
+  el.replaceChildren(h('div', { class: 'collection' }, tabs(app, 'cards'), head, actions, grid));
 }
 
 function showPulls(res) {
@@ -101,30 +142,32 @@ function showPulls(res) {
   });
 }
 
-export function showOdds() {
+export function showOdds(state) {
+  const s = state && state.cards ? state : globalThis.realmMarchers?.state;
+  const odds = cardOdds(s);
+  const skills = skillPool(s);
   modal({
     title: 'Draw odds',
     body: h(
       'div',
       null,
-      h('p', null, 'Each draw picks a rarity first, then a card of that rarity at equal chance.'),
+      h('p', null, 'Each draw picks a rarity first, then a card of that rarity at equal chance. Only cards you have reached can drop; the table shows your current odds.'),
       h(
         'table',
         { class: 'odds' },
         h('tr', null, h('th', null, 'Rarity'), h('th', null, 'Chance'), h('th', null, 'Cards'), h('th', null, 'Each card')),
-        RARITY_ORDER.map((r) => {
-          const n = CARDS.filter((c) => c.rarity === r).length;
-          return h(
+        odds.map((o) =>
+          h(
             'tr',
             null,
-            h('td', { style: { color: RARITIES[r].color } }, RARITIES[r].label),
-            h('td', null, `${(RARITIES[r].odds * 100).toFixed(0)}%`),
-            h('td', null, String(n)),
-            h('td', null, `${((RARITIES[r].odds / n) * 100).toFixed(2)}%`),
-          );
-        }),
+            h('td', { style: { color: RARITIES[o.rarity].color } }, RARITIES[o.rarity].label),
+            h('td', null, `${(o.chance * 100).toFixed(1)}%`),
+            h('td', null, String(o.count)),
+            h('td', null, o.count ? `${(o.each * 100).toFixed(2)}%` : 'not yet'),
+          ),
+        ),
       ),
-      h('p', { class: 'muted' }, `Skill draws: each of the ${SKILL_IDS.length} skills has a ${(100 / SKILL_IDS.length).toFixed(2)}% chance.`),
+      h('p', { class: 'muted' }, `Skill draws: each of your ${skills.length} available skills has a ${(100 / Math.max(1, skills.length)).toFixed(2)}% chance.`),
     ),
     buttons: [{ label: 'Close', kind: 'primary' }],
   });
@@ -173,7 +216,10 @@ export function renderSkills(el, app) {
     SKILL_IDS.map((id) => {
       const own = s.skills[id];
       const def = SKILLS[id];
-      if (!own) return h('div', { class: 'skill-row missing', style: { '--c': def.color } }, h('div', { class: 'skill-badge' }, '?'), h('div', { class: 'skill-text' }, h('strong', null, def.name), h('span', { class: 'muted' }, 'Not found yet')));
+      if (!own) {
+        const later = (def.unlockAt ?? 0) > progressIndex(s);
+        return h('div', { class: 'skill-row missing', style: { '--c': def.color } }, h('div', { class: 'skill-badge' }, later ? '🔒' : '?'), h('div', { class: 'skill-text' }, h('strong', null, def.name), h('span', { class: 'muted' }, later ? `Drops from ${progressLabel(def.unlockAt)}` : 'Can drop now')));
+      }
       const info = skillInfo(id, own.lv);
       const equipped = s.loadout.includes(id);
       const need = skillCopiesForNext(own.lv);
@@ -205,6 +251,7 @@ export function renderSkills(el, app) {
     h(
       'div',
       { class: 'collection' },
+      tabs(app, 'skills'),
       h('div', { class: 'section-head' }, h('h2', null, 'Skills'), h('p', { class: 'muted small' }, 'Cast skills during battle. Equipped skills appear as buttons.')),
       loadout,
       h(
@@ -213,6 +260,129 @@ export function renderSkills(el, app) {
         h('button', { class: `btn primary${s.scrolls >= B.skills.pull1 ? '' : ' poor'}`, onClick: pull(1) }, 'Draw 1', h('span', { class: 'cost' }, icon('scroll'), String(B.skills.pull1))),
         h('button', { class: `btn primary${s.scrolls >= B.skills.pull10 ? '' : ' poor'}`, onClick: pull(10) }, 'Draw 10', h('span', { class: 'cost' }, icon('scroll'), String(B.skills.pull10))),
         h('p', { class: 'muted small' }, 'Scrolls come from Portals and the 7-day task chest.'),
+      ),
+      list,
+    ),
+  );
+}
+
+function gearBonusText(def, lv) {
+  return Object.entries(def.bonus)
+    .map(([k, v]) => `${STAT_LABEL[k]} +${Math.round(v * lv * 100)}%`)
+    .join(', ');
+}
+
+export function renderGear(el, app) {
+  const s = app.state;
+  const owned = Object.keys(s.gear.items).length;
+  const open = (n) => () => {
+    const res = pullGear(s, n, Math.random);
+    if (!res) {
+      sfx('error');
+      toast('Not enough crystals');
+      return;
+    }
+    sfx('pull');
+    haptic('medium');
+    app.save();
+    app.refresh();
+    modal({
+      title: n > 1 ? `${n} Gear Chests opened` : 'Gear Chest opened',
+      className: 'pulls',
+      body: h(
+        'div',
+        { class: 'pull-results' },
+        res.map((r) => {
+          const g = GEAR.find((x) => x.id === r.id);
+          return h(
+            'div',
+            { class: 'tcg small', style: { '--r': RARITIES[g.rarity].color } },
+            h('div', { class: 'glyph' }, g.glyph),
+            h('div', { class: 'tcg-name' }, g.name),
+            h('div', { class: 'tcg-sub' }, r.isNew ? 'NEW' : r.leveled ? 'Level up!' : r.maxed ? 'Max (+25 crystals)' : '+1 copy'),
+          );
+        }),
+      ),
+      buttons: [{ label: 'Nice', kind: 'primary' }],
+    });
+  };
+
+  const worn = h(
+    'div',
+    { class: 'gear-slots' },
+    GEAR_SLOTS.map((slot) => {
+      const id = s.gear.equipped[slot.id];
+      const g = id && GEAR.find((x) => x.id === id);
+      if (!g) return h('div', { class: 'gear-slot empty' }, h('div', { class: 'glyph' }, '＋'), h('strong', null, slot.name), h('span', { class: 'muted small' }, 'Empty'));
+      const lv = s.gear.items[id].lv;
+      return h(
+        'div',
+        { class: 'gear-slot', style: { '--r': RARITIES[g.rarity].color } },
+        h('div', { class: 'glyph' }, g.glyph),
+        h('strong', null, g.name),
+        h('span', { class: 'small' }, `Lv ${lv} · ${gearBonusText(g, lv)}`),
+      );
+    }),
+  );
+
+  const p = progressIndex(s);
+  const list = h(
+    'div',
+    { class: 'card-grid' },
+    GEAR.map((g) => {
+      const own = s.gear.items[g.id];
+      const r = RARITIES[g.rarity];
+      if (!own) {
+        const later = (g.unlockAt ?? 0) > p;
+        return h(
+          'div',
+          { class: `tcg missing${later ? ' later' : ''}`, style: { '--r': r.color } },
+          h('div', { class: 'glyph' }, later ? '🔒' : '?'),
+          h('div', { class: 'tcg-name' }, g.name),
+          h('div', { class: 'tcg-sub' }, later ? `Drops from ${progressLabel(g.unlockAt)}` : `${r.label} ${GEAR_SLOTS.find((x) => x.id === g.slot).name.toLowerCase()}`),
+        );
+      }
+      const need = gearCopiesForNext(own.lv);
+      const max = own.lv >= B.gear.maxLevel;
+      const wearing = s.gear.equipped[g.slot] === g.id;
+      return h(
+        'div',
+        { class: `tcg${wearing ? ' worn' : ''}`, style: { '--r': r.color } },
+        h('div', { class: 'glyph' }, g.glyph),
+        h('div', { class: 'tcg-name' }, g.name),
+        h('div', { class: 'tcg-sub' }, `Lv ${own.lv} · ${gearBonusText(g, own.lv)}`),
+        max ? h('div', { class: 'tcg-max' }, 'MAX') : h('div', { class: 'tcg-copies' }, progressBar(own.copies / need), `${own.copies}/${need}`),
+        h(
+          'button',
+          {
+            class: `btn small ${wearing ? 'ghost' : 'primary'}`,
+            onClick: () => {
+              equipGear(s, g.id);
+              sfx('click');
+              app.save();
+              app.refresh();
+            },
+          },
+          wearing ? 'Take off' : 'Wear',
+        ),
+      );
+    }),
+  );
+
+  const odds = gearOdds(s);
+  el.replaceChildren(
+    h(
+      'div',
+      { class: 'collection' },
+      tabs(app, 'gear'),
+      h('div', { class: 'section-head' }, h('h2', null, `Gear ${owned}/${GEAR.length}`), h('p', { class: 'muted small' }, 'Wear one item in each slot. Its bonus applies to your whole army; repeats level it up.')),
+      worn,
+      h(
+        'div',
+        { class: 'pull-row' },
+        h('button', { class: `btn primary${s.crystals >= B.gear.pull1 ? '' : ' poor'}`, onClick: open(1) }, 'Open chest', h('span', { class: 'cost' }, icon('crystal'), String(B.gear.pull1))),
+        h('button', { class: `btn primary${s.crystals >= B.gear.pull10 ? '' : ' poor'}`, onClick: open(10) }, 'Open 10', h('span', { class: 'cost' }, icon('crystal'), String(B.gear.pull10))),
+        h('p', { class: 'muted small' }, odds.filter((o) => o.count).map((o) => `${RARITIES[o.rarity].label} ${(o.chance * 100).toFixed(0)}%`).join(' · ')),
       ),
       list,
     ),
